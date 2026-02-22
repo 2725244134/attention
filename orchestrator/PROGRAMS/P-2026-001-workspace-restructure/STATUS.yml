@@ -1,0 +1,15 @@
+program: P-2026-001
+name: workspace-restructure
+phase: done
+status: active
+
+tasks:
+  - id: t1
+    name: normalize workspace layout
+    status: done
+  - id: t2
+    name: align orchestrator and scripts paths
+    status: done
+  - id: t3
+    name: update agents path index and references
+    status: done

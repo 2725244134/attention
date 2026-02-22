@@ -1,0 +1,13 @@
+write:
+  - AGENTS.md
+  - Attention.md
+  - orchestrator
+  - scripts/check-program-docs.sh
+  - scripts/pull-references.sh
+  - .pre-commit-config.yaml
+
+forbidden:
+  - .env
+  - references/bub/.env
+  - references/republic/.env
+  - references/kimi-cli/.env

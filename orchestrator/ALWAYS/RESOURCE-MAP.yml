@@ -1,0 +1,33 @@
+repos:
+  attention:
+    path: .
+    git: https://github.com/2725244134/attention.git
+    upstream: https://github.com/MoonshotAI/kimi-cli
+    desc: Primary fork repository at workspace root
+    lang: Python
+    status: active
+    role: primary
+
+  bub:
+    path: references/bub
+    git: https://github.com/psiace/bub.git
+    desc: Reference repository
+    lang: Python
+    status: active
+    role: reference
+
+  kimi-cli:
+    path: references/kimi-cli
+    git: https://github.com/MoonshotAI/kimi-cli
+    desc: Upstream reference repository
+    lang: Python
+    status: active
+    role: reference
+
+  republic:
+    path: references/republic
+    git: https://github.com/PsiACE/republic
+    desc: Reference repository
+    lang: Python
+    status: active
+    role: reference

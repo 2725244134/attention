@@ -4,6 +4,12 @@ default_install_hook_types:
 repos:
   - repo: local
     hooks:
+      - id: program-docs-updated
+        name: Ensure Program docs updated
+        entry: ./scripts/check-program-docs.sh
+        language: system
+        pass_filenames: false
+        always_run: true
       - id: make-format-kimi-cli
         name: make format-kimi-cli
         entry: make format-kimi-cli
