@@ -6,8 +6,6 @@ last_update: 2026-02-23
 update_note: "sync changelog/readme and reference repositories"
 last_update_2: 2026-02-23
 update_note_2: "relocate references under orchestrator and add telegram wire klip"
-last_update_3: 2026-02-23
-update_note_3: "scope pre-commit make hooks to core code paths; skip reference mirrors"
 
 tasks:
   - id: t1

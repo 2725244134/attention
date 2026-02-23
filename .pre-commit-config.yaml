@@ -15,12 +15,8 @@ repos:
         entry: make format-kimi-cli
         language: system
         pass_filenames: false
-        files: >-
-          ^(src/|tests/|tests_e2e/|tests_ai/|packages/|sdks/|web/|docs/|scripts/|pyproject\.toml|uv\.lock|Makefile)
       - id: make-check-kimi-cli
         name: make check-kimi-cli
         entry: make check-kimi-cli
         language: system
         pass_filenames: false
-        files: >-
-          ^(src/|tests/|tests_e2e/|tests_ai/|packages/|sdks/|web/|docs/|scripts/|pyproject\.toml|uv\.lock|Makefile)
