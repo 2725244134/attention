@@ -40,3 +40,6 @@ target/
 node_modules/
 static/
 .memo/
+
+# opensrc - source code for packages
+opensrc/
