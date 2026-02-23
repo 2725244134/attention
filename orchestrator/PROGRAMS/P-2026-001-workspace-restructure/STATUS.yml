@@ -2,6 +2,8 @@ program: P-2026-001
 name: workspace-restructure
 phase: done
 status: active
+last_update: 2026-02-23
+update_note: "sync changelog/readme and reference repositories"
 
 tasks:
   - id: t1

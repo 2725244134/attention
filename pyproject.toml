@@ -104,6 +104,7 @@ strict = ["src/kimi_cli/**/*.py"]
 
 [tool.ty.environment]
 python-version = "3.14"
+python = ".venv"
 
 [tool.ty.src]
 include = [
