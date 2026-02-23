@@ -4,6 +4,8 @@ phase: done
 status: active
 last_update: 2026-02-23
 update_note: "sync changelog/readme and reference repositories"
+last_update_2: 2026-02-23
+update_note_2: "relocate references under orchestrator and add telegram wire klip"
 
 tasks:
   - id: t1
