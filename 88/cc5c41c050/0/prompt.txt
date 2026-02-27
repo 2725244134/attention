@@ -1,0 +1,41 @@
+@src/kimi_cli/channels/runner/messages.py ,这个的设计是不是可以和web/runner/message的设计对齐？
+
+---
+
+json
+
+---
+
+[Request interrupted by user]
+
+---
+
+为什么channel是jsonrpc，web是websocker》
+
+---
+
+为什么channel使用 stdin/stdout？
+
+---
+
+我们可以规范化？做一个pydantic model？
+
+---
+
+[Request interrupted by user for tool use]
+
+---
+
+为什么web里面的message里有很多东西？channel里面没几个东西？
+
+---
+
+意思是web里面的message和channel的message甚至不是一类的？
+
+---
+
+worker stdin 的指令在web里面有没有？
+
+---
+
+ok
