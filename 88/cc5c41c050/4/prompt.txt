@@ -1,0 +1,66 @@
+@src/kimi_cli/channels/app.py  创建不能使用工厂函数吗？
+
+---
+
+目前tg_config = channel_config.telegram
+ 
+    if tg_config is not None:这样的设计很丑陋，不一定需要一个工厂函数，其他方法优化？
+
+---
+
+ok
+
+---
+
+配置文件要不要改？
+
+---
+
+config 在目前是一路传递的，我觉得不需要，按需load即可
+
+---
+
+web/runner/worker有没有被使用？
+
+---
+
+那在channel里面？
+
+---
+
+看上去两个process的逻辑 差不多，只是一个多了WebSocket？
+
+---
+
+不需要，目前请求-响应收集的：
+  - _pending: dict[str, Future] + _event_buffer
+  - _prompt_lock（串行 prompt）
+  - idle reaping会不会影响telegram发送给模型的prompt？
+
+---
+
+然后在channel app里面不要把runner作为参数传递，直接创建不行吗
+
+---
+
+[Request interrupted by user for tool use]
+
+---
+
+我觉得应该在_build_channels里面创建
+
+---
+
+commit
+
+---
+
+[Request interrupted by user]
+
+---
+
+worktree的不用提交
+
+---
+
+[Request interrupted by user for tool use]
