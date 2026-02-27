@@ -3,8 +3,9 @@
   "checkpoint_id": "88cc5c41c050",
   "strategy": "manual-commit",
   "branch": "main",
-  "checkpoints_count": 5,
+  "checkpoints_count": 20,
   "files_touched": [
+    "src/kimi_cli/channels/__init__.py",
     "src/kimi_cli/channels/app.py",
     "src/kimi_cli/channels/base.py",
     "src/kimi_cli/channels/runner/messages.py",
@@ -38,13 +39,20 @@
       "context": "/88/cc5c41c050/2/context.md",
       "content_hash": "/88/cc5c41c050/2/content_hash.txt",
       "prompt": "/88/cc5c41c050/2/prompt.txt"
+    },
+    {
+      "metadata": "/88/cc5c41c050/3/metadata.json",
+      "transcript": "/88/cc5c41c050/3/full.jsonl",
+      "context": "/88/cc5c41c050/3/context.md",
+      "content_hash": "/88/cc5c41c050/3/content_hash.txt",
+      "prompt": "/88/cc5c41c050/3/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 148,
-    "cache_creation_tokens": 443702,
-    "cache_read_tokens": 8945953,
-    "output_tokens": 47994,
-    "api_call_count": 122
+    "input_tokens": 671,
+    "cache_creation_tokens": 2350347,
+    "cache_read_tokens": 32873998,
+    "output_tokens": 162841,
+    "api_call_count": 368
   }
 }

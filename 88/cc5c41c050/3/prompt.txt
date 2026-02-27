@@ -1,0 +1,609 @@
+我正在修改channel，我需不需要这个channel manager？
+
+---
+
+我们如果多channel，为什么一定要manager？
+
+---
+
+我们可以通过接口来实现？
+
+---
+
+可以使用protocol，符合项目风格
+
+---
+
+ok
+
+---
+
+为什么要依赖一个router？？
+
+---
+
+为什么不能直接把router放到channel内？
+
+---
+
+是的
+
+---
+
+对，bub 在 opensrc/ 里，不在主仓 
+kimi_cli
+src
+。
+关键位置：
+源码根目录：opensrc/repos/github.com/psiace/bub
+来源清单：sources.json
+Channel 入口逻辑：manager.py
+Session 聚合逻辑：runner.py
+Telegram 适配器：telegram.py
+bub 的 channel/session 机制和你现在这套不一样，核心是“SessionRunner 做消息聚合 + debounce”，不是 web 那种明确 busy 拒绝。
+它会把同 session 的多条消息先放进 _prompts，定时拼成一次 prompt 再跑（见 runner.py:26）。
+如果你要，我可以下一步直接给你一份“bub vs 当前 kimi channel 的并发
+busy
+../../../../queue
+ 对照表”。
+
+---
+
+是的，参考bub的2，3，47
+
+---
+
+continue
+
+---
+
+[Request interrupted by user]
+
+---
+
+what?
+
+---
+
+[Request interrupted by user]
+
+---
+
+continue
+
+---
+
+只剩 1 个预先存在的 process.py 错误。修复一下
+
+---
+
+我们来要求看看目前的抽象，channel负责什么？
+
+---
+
+│ SessionProcess ,和SessionRunner 是不是是关于session的抽象？还是说目前没有对session的抽象，只有一个具体实现，process和runner的差距是？
+
+---
+
+那其实是命名的问题？
+
+---
+
+SessionProcess不用改，和web/对齐
+
+---
+
+然后我们继续分析目前的架构设计
+
+---
+
+我们先做好抽象和职责拆分？
+
+---
+
+你告诉我目前你的设计和想法，怎么做抽象和拆分
+
+---
+
+同时我们能不能做一些抽象？把base和实现分开，像channel有一个base一样
+
+---
+
+runner是什么？
+
+---
+
+确实，我们是要对不同channel的处理方式做抽象
+
+---
+
+你的设计方向是对的，但是你的命名风格不是很pythonic，也不太符合该项目的命名风格，反而很java
+
+---
+
+项目现有风格：
+
+  - Soul — 不是 SoulInterface
+  - Compaction — 不是 CompactionStrategy
+  - Printer — 不是 PrinterHandler
+
+  都是简洁名词，描述这个东西是什么，不加 Interface / Handler /
+  Processor 后缀。说的很好，你让一个subagent在你的.claude/ 和.codex/的提示词里面加上这部分命名风格的说明，我们则继续讨论
+
+---
+
+<task-notification>
+<task-id>a806fecc0326dd84e</task-id>
+<tool-use-id>toolu_bdrk_013Y2oVMM6VXwuf1Nr2vMMuY</tool-use-id>
+<status>completed</status>
+<summary>Agent "Add naming convention to memory" completed</summary>
+<result>计划很简单：
+
+1. `memory/` 目录不存在，需要先创建。
+2. `MEMORY.md` 也不存在，所以不会有被覆盖的风险，直接创建即可。
+3. 文件内容就是用户提供的 **Naming Conventions** 部分。
+
+准备好后请切回执行模式，我会立即完成这两步操作。</result>
+<usage><total_tokens>15671</total_tokens><tool_uses>3</tool_uses><duration_ms>36601</duration_ms></usage>
+</task-notification>
+Full transcript available at: /tmp/claude-1000/-home-cctop-Github-attention/tasks/a806fecc0326dd84e.output
+
+---
+
+codex和claude的提示词都写上，作为系统提示词而不是项目的
+
+---
+
+这些命名不太直观，你看看项目的命名风格
+
+---
+
+This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.
+
+Analysis:
+Let me chronologically analyze the conversation:
+
+1. **Initial question**: User asks if they need the `ChannelManager` class while modifying channel code. I explored the codebase to understand the architecture.
+
+2. **ChannelManager removal discussion**: User questioned why multiple channels need a manager. I agreed it's not necessary - the manager just wraps "a few lines of glue code" into a class.
+
+3. **Protocol suggestion**: User suggested using Protocol (project style). I explored existing Protocol usage (`Soul`, `Compaction`, `Printer`) and proposed `MessageRouter` Protocol and `Channel` Protocol in `base.py`.
+
+4. **User approved, implementation started**: 
+   - Rewrote `base.py` with `MessageRouter` + `Channel` Protocols
+   - Rewrote `app.py` with `SimpleRouter` + function composition
+   - Updated `telegram.py` to use `MessageRouter`
+   - Updated `__init__.py` exports
+   - Fixed pyright `reportUnusedFunction` errors by renaming `_check_*` to `type_check` (matching `compaction.py` convention)
+
+5. **User challenged "why depend on a router?"**: User questioned why TelegramChannel needs a router at all. I suggested a callback approach.
+
+6. **User asked "why not put router inside channel?"**: I agreed - session lock + runner logic can be inlined into TelegramChannel. Removed `MessageRouter` Protocol and `SimpleRouter` class entirely.
+
+7. **Implemented direct ChannelRunner in TelegramChannel**: TelegramChannel now directly holds `ChannelRunner` and manages session locks.
+
+8. **Bub reference**: User pointed to bub project at `opensrc/repos/github.com/psiace/bub` as reference. They want to adopt bub's patterns for rows 2 (debounce+aggregation), 3 (non-blocking busy), 4 (mention semantics) from the comparison table.
+
+9. **SessionRunner/MessageAggregator implementation**:
+   - Added `TelegramChannelConfig` and `ChannelsConfig` to `config.py` with debounce fields
+   - Created `channels/session.py` with `SessionRunner` (later renamed `MessageAggregator`)
+   - Modified `TelegramChannel` to use `SessionRunner`, adjusted filter for follow-up messages
+   - Added `_is_mentioned()` function
+
+10. **Fixed pre-existing pyright error in process.py**: The `isinstance(payload, dict)` was unnecessary. Fixed by using separate variable `content_payload` with explicit type annotation.
+
+11. **Naming rename**: `SessionRunner` → `MessageAggregator` (since SessionProcess already exists, naming was confusing).
+
+12. **Architecture analysis discussion**: User asked to analyze current abstractions. I listed all responsibilities of each component.
+
+13. **User asked about SessionProcess vs SessionRunner**: I clarified they're completely different things with confusingly similar names - one is process management, the other is message aggregation.
+
+14. **Abstraction and responsibility split discussion (current work)**: User asked to do proper abstraction and responsibility splitting. Entered plan mode.
+
+15. **Two explore agents** analyzed bub's architecture and kimi's current state in detail.
+
+16. **Plan agent** designed comprehensive refactoring with `start(on_receive)` callback injection pattern.
+
+17. **User wanted to discuss before approving**: Rejected ExitPlanMode. I explained the design direction.
+
+18. **User asked about adding base abstractions**: Like Channel has a base, should other components too? I proposed `MessageProcessor` Protocol with implementations.
+
+19. **Naming feedback**: User said my names (`MessageProcessor`, `PromptHandler`, `OnReceive`, `Dispatch`, `Intake`, `Gate`) are "not very Pythonic" and "too Java-like". They told me to look at project naming style.
+
+20. **Memory/system prompt update**: User asked to write naming conventions to both `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` as system prompts. Background agent failed (was in plan mode). I manually created the memory file but need to update the actual system prompt files after exiting plan mode.
+
+21. **Naming style exploration**: I was looking at the full project class naming patterns to find better names when the summary was requested.
+
+Key files currently in the codebase (after all modifications so far):
+
+- `src/kimi_cli/channels/base.py` - Channel Protocol only
+- `src/kimi_cli/channels/app.py` - _build_channels, _run_channels, run_channel_server (no manager, no router)
+- `src/kimi_cli/channels/telegram.py` - TelegramChannel with direct ChannelRunner + MessageAggregator
+- `src/kimi_cli/channels/session.py` - MessageAggregator (debounce + aggregation)
+- `src/kimi_cli/channels/runner/process.py` - ChannelRunner + SessionProcess (fixed isinstance error)
+- `src/kimi_cli/config.py` - Added TelegramChannelConfig, ChannelsConfig, Config.channels field
+
+The PLANNED (not yet implemented) refactoring:
+- `base.py` → Channel Protocol with `start(on_receive)` callback, type aliases
+- `session.py` → MessageAggregator decoupled from ChannelRunner (takes callback)
+- `telegram.py` → Pure platform adapter (no ChannelRunner, no MessageAggregator)
+- `app.py` → Wiring layer with `_make_on_receive()` closure
+
+Pending naming discussion and system prompt updates.
+
+Summary:
+1. Primary Request and Intent:
+   The user is refactoring the `channels/` module in the kimi_cli project. The overarching goal evolved through discussion:
+   - **Initial**: Remove unnecessary `ChannelManager` class, replace with Protocol-based design
+   - **Evolved**: Adopt bub's debounce/aggregation pattern (`SessionRunner`) for message handling
+   - **Current**: Perform proper abstraction and responsibility splitting — separate base protocols from implementations, make `TelegramChannel` a pure platform adapter by extracting session management and aggregation into separate layers with callback injection (following bub's `start(on_receive)` pattern)
+   - **Side task**: Write naming convention rules to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` as system-level prompts
+   - **Naming constraint**: All names must follow project's Pythonic style — concise nouns describing what the thing IS (like `Soul`, `Compaction`, `Printer`), never Java-style suffixes (`-Handler`, `-Processor`, `-Strategy`, `-Interface`)
+
+2. Key Technical Concepts:
+   - `@runtime_checkable Protocol` (structural subtyping) — project convention, not ABC inheritance
+   - TYPE_CHECKING blocks with `type_check()` validation functions (per `compaction.py` convention)
+   - Bub's `SessionRunner` pattern: debounce timer + message aggregation + mention/follow-up window
+   - Callback injection: `channel.start(on_receive)` pattern from bub — channel receives a callback, doesn't know about internals
+   - Function-level wiring in `app.py` via closures — no manager class needed
+   - `ChannelRunner` / `SessionProcess`: subprocess pool management via JSON-RPC over stdio
+   - `MessageAggregator`: debounce + message batching, currently coupled to `ChannelRunner`
+
+3. Files and Code Sections:
+
+   - **`src/kimi_cli/channels/base.py`** (modified multiple times)
+     - Currently contains only `Channel` Protocol with `start()`, `stop()`, `send()`, `send_error()`
+     - PLANNED: Add `on_receive` callback to `start()`, add type aliases, possibly add a Protocol for message processing
+     ```python
+     @runtime_checkable
+     class Channel(Protocol):
+         name: str
+         async def start(self) -> None: ...
+         async def stop(self) -> None: ...
+         async def send(self, session_key: str, text: str) -> None: ...
+         async def send_error(self, session_key: str, error: str) -> None: ...
+
+     if TYPE_CHECKING:
+         from kimi_cli.channels.telegram import TelegramChannel
+         def type_check(impl: TelegramChannel) -> None:
+             _: Channel = impl
+     ```
+
+   - **`src/kimi_cli/channels/app.py`** (modified multiple times)
+     - Currently: `_build_channels()`, `_run_channels()`, `_run_one()`, `run_channel_server()` — no manager, no router
+     - PLANNED: Add `_make_on_receive(runner, config) -> OnReceive` closure that owns session dict and wires MessageAggregator + ChannelRunner
+     ```python
+     def _build_channels(config: Config, runner: ChannelRunner) -> list[Channel]:
+         channels: list[Channel] = []
+         tg_config = config.channels.telegram
+         if tg_config.enabled:
+             from kimi_cli.channels.telegram import TelegramChannel
+             channels.append(TelegramChannel(runner, tg_config))
+         if not channels:
+             raise RuntimeError("No channels enabled. Check your config.")
+         return channels
+
+     async def _run_channels(config: Config) -> None:
+         tg = config.channels.telegram
+         runner = ChannelRunner(max_workers=tg.max_workers, idle_timeout_seconds=tg.idle_timeout_seconds)
+         channels = _build_channels(config, runner)
+         await runner.start()
+         tasks = [asyncio.create_task(_run_one(ch)) for ch in channels]
+         try:
+             await asyncio.gather(*tasks)
+         finally:
+             for task in tasks:
+                 task.cancel()
+             with contextlib.suppress(asyncio.CancelledError, Exception):
+                 await asyncio.gather(*tasks)
+             for ch in channels:
+                 with contextlib.suppress(Exception):
+                     await ch.stop()
+             await runner.stop()
+
+     def run_channel_server(*, debug: bool = False) -> None:
+         from kimi_cli.app import enable_logging
+         from kimi_cli.config import load_config
+         enable_logging(debug, redirect_stderr=False)
+         logger.add(sys.stderr, level="TRACE" if debug else "INFO")
+         config = load_config()
+         asyncio.run(_run_channels(config))
+     ```
+
+   - **`src/kimi_cli/channels/session.py`** (created, then renamed class)
+     - Contains `MessageAggregator` (renamed from `SessionRunner`)
+     - Currently depends on `ChannelRunner` directly
+     - PLANNED: Decouple — take a `Callable[[str], Awaitable[str]]` prompt handler instead
+     ```python
+     class MessageAggregator:
+         def __init__(self, runner: ChannelRunner, session_key: str, *,
+                      debounce_seconds: float = 1.0, message_delay_seconds: float = 10.0) -> None:
+             self._runner = runner
+             self.session_key = session_key
+             # ... debounce state fields
+
+         async def _run(self) -> str:
+             await self._event.wait()
+             prompt = "\n".join(self._prompts)
+             self._prompts.clear()
+             self._running_task = None
+             process = await self._runner.get_or_create(self.session_key)
+             return await process.prompt(prompt)
+
+         async def process_message(self, text: str, *, is_mentioned: bool) -> str | None:
+             # Debounce + aggregation + mention/follow-up window logic
+             # Returns response or None if buffered
+     ```
+
+   - **`src/kimi_cli/channels/telegram.py`** (modified multiple times)
+     - Currently: `TelegramChannel` holds `ChannelRunner` + `_sessions: dict[str, MessageAggregator]`
+     - Has `_is_mentioned()` function + mention stripping in `_on_message()` (duplicated entity iteration)
+     - PLANNED: Pure platform adapter — no ChannelRunner, no MessageAggregator, merge `_is_mentioned()` + mention stripping into `_parse_message() -> ParsedMessage`, extract `_classify_error()`
+     ```python
+     class TelegramChannel:
+         name = "telegram"
+         def __init__(self, runner: ChannelRunner, config: TelegramChannelConfig) -> None:
+             self._runner = runner
+             self._config = config
+             self._app: Application | None = None
+             self._sessions: dict[str, MessageAggregator] = {}
+             self._typing_tasks: dict[str, asyncio.Task[None]] = {}
+
+         async def _on_message(self, update: Update, _context) -> None:
+             # ... text extraction, mention detection, mention stripping
+             session = self._get_session(session_key)
+             async with self._start_typing(chat_id):
+                 result = await session.process_message(text, is_mentioned=mentioned)
+                 if result:
+                     await self.send(session_key, result)
+     ```
+
+   - **`src/kimi_cli/channels/runner/process.py`** (minor fix)
+     - `ChannelRunner` (process pool) + `SessionProcess` (single subprocess IPC)
+     - Fixed pre-existing pyright `reportUnnecessaryIsInstance` error
+
+   - **`src/kimi_cli/config.py`** (added channel config classes)
+     - Added `TelegramChannelConfig` with `enabled`, `token`, `allow_chats`, `allow_from`, `group_policy`, `max_workers`, `idle_timeout_seconds`, `message_debounce_seconds`, `message_delay_seconds`
+     - Added `ChannelsConfig` with `telegram: TelegramChannelConfig`
+     - Added `channels: ChannelsConfig` field to `Config`
+
+   - **`~/.claude/CLAUDE.md`** — existing system prompt (language rules), needs naming convention appended
+   - **`~/.codex/AGENTS.md`** — existing system prompt (language rules), needs naming convention appended
+   - **`~/.claude/projects/-home-cctop-Github-attention/memory/MEMORY.md`** — created with naming conventions (project-level, but user wants system-level)
+
+   - **Reference: bub codebase** at `opensrc/repos/github.com/psiace/bub/src/bub/channels/`
+     - `base.py`: `BaseChannel[T]` ABC with `start(on_receive)`, `is_mentioned(T)`, `get_session_prompt(T)`, `run_prompt()`, `process_output()`
+     - `manager.py`: `ChannelManager` — session routing via `_process_input()`, callback injection via `functools.partial`
+     - `runner.py`: `SessionRunner` — debounce + aggregation + mention/follow-up window
+     - `telegram.py`: `TelegramChannel(BaseChannel[Message])` — pure platform adapter
+
+4. Errors and fixes:
+   - **pyright `reportUnusedFunction`** for `_check_router` and `_check_channel` in TYPE_CHECKING blocks: Fixed by renaming to `type_check` (matching `compaction.py` convention)
+   - **pyright pre-existing errors (15)**: `Config.channels` attribute unknown, `TelegramChannelConfig` unknown import — all resolved after adding config classes to `config.py`
+   - **pyright `reportUnnecessaryIsInstance` in `runner/process.py`**: `isinstance(payload, dict)` was always true because `payload` was already annotated as `dict[str, Any]`. Fixed by using separate variable with explicit type:
+     ```python
+     content_payload: dict[str, Any] | None = (
+         params.get("payload") if isinstance(params.get("payload"), dict) else None
+     )
+     if content_payload is not None and content_payload.get("type") == "text":
+         text = str(content_payload.get("text", ""))
+     ```
+   - **Background agent failed to write memory file**: Agent entered plan mode and couldn't write. Manually created the file.
+
+5. Problem Solving:
+   - Removed `ChannelManager` class — replaced with Protocol + function composition
+   - Removed `MessageRouter` Protocol and `SimpleRouter` — user pushed for simpler design
+   - Inlined runner logic directly into `TelegramChannel` — user wanted no indirection layers
+   - Implemented bub's debounce/aggregation pattern (`MessageAggregator`)
+   - Renamed `SessionRunner` → `MessageAggregator` to avoid confusion with `SessionProcess`
+   - Resolved all pyright errors to 0
+   - Currently in design phase for proper abstraction/responsibility split
+
+6. All user messages:
+   - "我正在修改channel，我需不需要这个channel manager？"
+   - "我们如果多channel，为什么一定要manager？"
+   - "可以使用protocol，符合项目风格"
+   - "ok"
+   - "为什么要依赖一个router？？"
+   - "为什么不能直接把router放到channel内？"
+   - "是的"
+   - "对，bub 在 opensrc/ 里，不在主仓...bub 的 channel/session 机制和你现在这套不一样，核心是'SessionRunner 做消息聚合 + debounce'..."
+   - "是的，参考bub的2，3，47"
+   - "continue"
+   - "只剩 1 个预先存在的 process.py 错误。修复一下"
+   - "我们来要求看看目前的抽象，channel负责什么？"
+   - "SessionProcess和SessionRunner 是不是是关于session的抽象？还是说目前没有对session的抽象，只有一个具体实现，process和runner的差距是？"
+   - "那其实是命名的问题？"
+   - "SessionProcess不用改，和web/对齐"
+   - "然后我们继续分析目前的架构设计"
+   - "我们先做好抽象和职责拆分？"
+   - "别急，我们来讨论方案" (rejected ExitPlanMode)
+   - "同时我们能不能做一些抽象？把base和实现分开，像channel有一个base一样"
+   - "你的设计方向是对的，但是你的命名风格不是很pythonic，也不太符合该项目的命名风格，反而很java"
+   - "项目现有风格...说的很好，你让一个subagent在你的.claude/和.codex/的提示词里面加上这部分命名风格的说明，我们则继续讨论"
+   - "codex和claude的提示词都写上，作为系统提示词而不是项目的"
+   - "runner是什么？"
+   - "确实，我们是要对不同channel的处理方式做抽象"
+   - "这些命名不太直观，你看看项目的命名风格"
+
+7. Pending Tasks:
+   - **Write naming conventions to system-level prompt files**: Append to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` (not project-level memory)
+   - **Finalize naming**: Find Pythonic, project-consistent names for the Protocol (message processing abstraction) and its implementations. User rejected `MessageProcessor`, `Dispatch`, `Intake`, `Gate` as "not intuitive"
+   - **Finalize and implement the architecture refactoring plan** (currently in plan mode, plan not yet approved):
+     1. `base.py` — Channel Protocol with `start(on_receive)` callback + message processing Protocol + type aliases
+     2. `session.py` — MessageAggregator decoupled from ChannelRunner
+     3. `telegram.py` — Pure platform adapter with `_parse_message()` and `_classify_error()`
+     4. `app.py` — Wiring layer with `_make_on_receive()` closure
+
+8. Current Work:
+   In **plan mode**, discussing architecture design. The user approved the structural direction (callback injection, decoupled layers, base+implementation separation) but rejected the naming. Last exchange:
+   
+   User: "这些命名不太直观，你看看项目的命名风格"
+   
+   I ran a grep to list all class names in the project (`^class \w+`) to study the full naming pattern, but the summary was requested before I could respond with analysis.
+   
+   The core unresolved question: **What should the Protocol for "session-level message processing strategy" be named?** Current candidates were all rejected. Need to find names consistent with `Soul`, `Compaction`, `Printer`, `Wire`, `Channel`, `Session`, `Config` — all simple, intuitive nouns.
+
+9. Optional Next Step:
+   Analyze the grep results of all project class names, identify the naming pattern, and propose new Pythonic names for:
+   - The Protocol (abstract concept of how to process channel messages)
+   - The concrete implementation (currently `MessageAggregator`)
+   - Type aliases (currently `PromptHandler`, `OnReceive`)
+   
+   This directly continues the user's last request: "这些命名不太直观，你看看项目的命名风格"
+
+If you need specific details from before compaction (like exact code snippets, error messages, or content you generated), read the full transcript at: /home/cctop/.claude/projects/-home-cctop-Github-attention/aff2c79b-b1fb-4b24-8d90-d85199b68e00.jsonl
+Please continue the conversation from where we left off without asking the user any further questions. Continue with the last task that you were asked to work on.
+
+---
+
+kimi-cli是不会导出"PromptFn", "ReceiveFn"这样的函数的？
+
+---
+
+目前的设计是怎么样的
+
+---
+
+把telegram拆分为文件夹吧，之后增加channel类型好分辨？
+
+---
+
+config的抽象不太对，对齐一下web的config的加载位置
+
+---
+
+[Request interrupted by user]
+
+---
+
+加载配置的位置也应该修改，web端在哪里加载？
+
+---
+
+哪一个设计更好？
+
+---
+
+目前channel的session                                              
+  id的创建逻辑是直接由telegram实现，这并不合理，应该抽象出来？就像web端一样？
+
+---
+
+我们需不需要一个类似与web的store？
+
+---
+
+同时我们要不要考虑session的持久化问题？
+
+---
+
+web 的worker和channel的work为什么有不同？
+
+---
+
+process的差距是为什么？
+
+---
+
+我们也得加上多模态，看看bub，他们也有多模态
+
+---
+
+continue
+
+---
+
+ok 走bub的方案，那我们要改动的地方在哪里？
+
+---
+
+ok
+
+---
+
+ReceiveFn是一个base里面的签名？不负责具体实现？
+
+---
+
+具体实现在app里面？
+
+---
+
+为什么不是在channel内部实现？
+
+---
+
+MessageAggregator应该是telegram自己实现的部分？
+
+---
+
+[Request interrupted by user for tool use]
+
+---
+
+那一个抽象出一个base类，同时channel config也要抽象处理
+
+---
+
+Aggregator不太合适，用其他的命名？你给我几个方案？
+
+---
+
+inbox
+
+---
+
+不要出现aggregator，用telegram_inbox , 你这命名风格太java和ts了
+
+---
+
+_make_on_receive,_build_channels 的类型系统没有处理好
+
+---
+
+make_on_receive 现在需要每一个channel自己实现？
+
+---
+
+ReceiveFn 这个函数的抽象也不对，is_mentioned这个并不是一个需要抽象到base的
+
+---
+
+消息总线是什么意思？
+
+---
+
+也就是channel不合session绑定？
+
+---
+
+他们的messagebus是不是处理所有的channel的消息？
+
+---
+
+[Request interrupted by user]
+
+---
+
+what happened?
+
+---
+
+[Request interrupted by user]
+
+---
+
+are u ok?
+
+---
+
+[Request interrupted by user]
+
+---
+
+who are u
+
+---
+
+[Request interrupted by user]
