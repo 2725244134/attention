@@ -3,14 +3,19 @@
   "checkpoint_id": "88cc5c41c050",
   "strategy": "manual-commit",
   "branch": "main",
-  "checkpoints_count": 3,
+  "checkpoints_count": 5,
   "files_touched": [
+    "src/kimi_cli/channels/app.py",
+    "src/kimi_cli/channels/base.py",
     "src/kimi_cli/channels/runner/messages.py",
+    "src/kimi_cli/channels/runner/process.py",
     "src/kimi_cli/channels/telegram/__init__.py",
     "src/kimi_cli/channels/telegram/channel.py",
     "src/kimi_cli/channels/telegram/filter.py",
     "src/kimi_cli/channels/telegram/parse.py",
-    "src/kimi_cli/wire/jsonrpc.py"
+    "src/kimi_cli/config.py",
+    "src/kimi_cli/wire/jsonrpc.py",
+    "tests/core/test_config.py"
   ],
   "sessions": [
     {
@@ -26,13 +31,20 @@
       "context": "/88/cc5c41c050/1/context.md",
       "content_hash": "/88/cc5c41c050/1/content_hash.txt",
       "prompt": "/88/cc5c41c050/1/prompt.txt"
+    },
+    {
+      "metadata": "/88/cc5c41c050/2/metadata.json",
+      "transcript": "/88/cc5c41c050/2/full.jsonl",
+      "context": "/88/cc5c41c050/2/context.md",
+      "content_hash": "/88/cc5c41c050/2/content_hash.txt",
+      "prompt": "/88/cc5c41c050/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 51,
-    "cache_creation_tokens": 91754,
-    "cache_read_tokens": 1182467,
-    "output_tokens": 12301,
-    "api_call_count": 35
+    "input_tokens": 148,
+    "cache_creation_tokens": 443702,
+    "cache_read_tokens": 8945953,
+    "output_tokens": 47994,
+    "api_call_count": 122
   }
 }
