@@ -103,7 +103,17 @@ class JSONRPCPromptMessage(_MessageBase):
 
     @model_serializer()
     def _serialize(self) -> dict[str, Any]:
-        raise NotImplementedError("Prompt message serialization is not implemented.")
+        user_input = self.params.user_input
+        if isinstance(user_input, str):
+            params = {"user_input": user_input}
+        else:
+            params = {"user_input": [serialize_wire_message(p) for p in user_input]}
+        return {
+            "jsonrpc": self.jsonrpc,
+            "method": self.method,
+            "id": self.id,
+            "params": params,
+        }
 
 
 class JSONRPCReplayMessage(_MessageBase):
@@ -119,7 +129,14 @@ class JSONRPCCancelMessage(_MessageBase):
 
     @model_serializer()
     def _serialize(self) -> dict[str, Any]:
-        raise NotImplementedError("Cancel message serialization is not implemented.")
+        d: dict[str, Any] = {
+            "jsonrpc": self.jsonrpc,
+            "method": self.method,
+            "id": self.id,
+        }
+        if self.params is not None:
+            d["params"] = self.params
+        return d
 
 
 class JSONRPCEventMessage(_MessageBase):

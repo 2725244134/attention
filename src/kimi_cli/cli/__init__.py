@@ -10,6 +10,7 @@ import typer
 
 from kimi_cli.constant import VERSION
 
+from .channel import cli as channel_cli
 from .info import cli as info_cli
 from .mcp import cli as mcp_cli
 from .web import cli as web_cli
@@ -759,6 +760,7 @@ def web_worker(session_id: str) -> None:
 
 cli.add_typer(mcp_cli, name="mcp")
 cli.add_typer(web_cli, name="web")
+cli.add_typer(channel_cli, name="channel")
 
 
 if __name__ == "__main__":
