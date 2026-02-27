@@ -1,0 +1,33 @@
+{
+  "cli_version": "0.4.7",
+  "checkpoint_id": "88cc5c41c050",
+  "session_id": "f2d526f2-0495-462b-87b5-f2c025b398cb",
+  "strategy": "manual-commit",
+  "created_at": "2026-02-27T14:48:44.881775878Z",
+  "branch": "main",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "src/kimi_cli/channels/app.py",
+    "src/kimi_cli/channels/base.py",
+    "src/kimi_cli/channels/telegram/__init__.py",
+    "src/kimi_cli/channels/telegram/channel.py"
+  ],
+  "agent": "Claude Code",
+  "turn_id": "c29c3b9c2e95",
+  "token_usage": {
+    "input_tokens": 1358,
+    "cache_creation_tokens": 1099551,
+    "cache_read_tokens": 3459999,
+    "output_tokens": 47793,
+    "api_call_count": 74
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-02-27T14:48:43.723245918Z",
+    "agent_lines": 349,
+    "human_added": 1640,
+    "human_modified": 32,
+    "human_removed": 0,
+    "total_committed": 2021,
+    "agent_percentage": 17.268678871845623
+  }
+}
