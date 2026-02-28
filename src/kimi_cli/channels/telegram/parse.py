@@ -17,6 +17,7 @@ import re
 from collections.abc import Callable
 from typing import Any, NamedTuple
 
+from loguru import logger
 from telegram import Message, Update
 
 from kimi_cli.channels.base import make_session_key
@@ -337,6 +338,9 @@ def parse_message(update: Update) -> ParsedMessage | None:
     is_mentioned = False
     mention_texts: list[str] = []
 
+    if not bot_username:
+        logger.warning("parse.bot_username_empty chat_id={} — mention detection disabled", chat_id)
+
     mention_tag = f"@{bot_username}" if bot_username else ""
     entities = message.entities if message.text is not None else message.caption_entities
     for entity in entities or []:
@@ -365,7 +369,7 @@ def parse_message(update: Update) -> ParsedMessage | None:
     # media-prefix-offset mismatch that broke the old code path).
     content, metadata = _parse_content(message, caption=stripped)
     content = content.strip()
-    if not content:
+    if not content and not is_mentioned:
         return None
 
     return ParsedMessage(
