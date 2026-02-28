@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import functools
-from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from loguru import logger
@@ -31,10 +30,8 @@ from kimi_cli.channels.telegram.parse import ParsedMessage, parse_message
 from kimi_cli.utils.slashcmd import parse_slash_command_call
 
 if TYPE_CHECKING:
+    from kimi_cli.channels.runner import ChannelRunner
     from kimi_cli.config import TelegramChannelConfig
-
-type SessionPromptFn = Callable[[str, str], Awaitable[str]]
-"""(session_key, text) -> response."""
 
 
 # ---------------------------------------------------------------------------
@@ -141,28 +138,30 @@ class _Debouncer:
             return None
 
         # Follow-up: non-mention within the delay window.
-        if self._last_mentioned_at is not None:
-            elapsed = now - self._last_mentioned_at
-            if elapsed > self.message_delay_seconds * 6:
-                # Too long since last mention — reset context.
-                self._last_mentioned_at = None
-                self._prompts.pop()
-                logger.info(
-                    "session.receive.expired session_key={} text={}",
-                    self.session_key,
-                    text[:100],
-                )
-                return None
+        # _last_mentioned_at is guaranteed non-None here because the early
+        # return on line 118 already excluded that case.
+        assert self._last_mentioned_at is not None
+        elapsed = now - self._last_mentioned_at
+        if elapsed > self.message_delay_seconds * 6:
+            # Too long since last mention — reset context.
+            self._last_mentioned_at = None
+            self._prompts.pop()
+            logger.info(
+                "session.receive.expired session_key={} text={}",
+                self.session_key,
+                text[:100],
+            )
+            return None
 
-            if self._running_task is None:
-                logger.info(
-                    "session.receive.followup session_key={} text={}",
-                    self.session_key,
-                    text[:100],
-                )
-                self._reset_timer(self.message_delay_seconds)
-                self._running_task = asyncio.create_task(self._run())
-                return await self._running_task
+        if self._running_task is None:
+            logger.info(
+                "session.receive.followup session_key={} text={}",
+                self.session_key,
+                text[:100],
+            )
+            self._reset_timer(self.message_delay_seconds)
+            self._running_task = asyncio.create_task(self._run())
+            return await self._running_task
 
         # A task is already running — message was appended, will be included
         # in the next run cycle.
@@ -183,11 +182,22 @@ class TelegramInbox:
 
     _MAX_SESSIONS = 1024
 
-    def __init__(self, prompt: SessionPromptFn, config: TelegramChannelConfig) -> None:
-        self._prompt = prompt
+    def __init__(self, runner: ChannelRunner, config: TelegramChannelConfig) -> None:
+        self._runner = runner
         self._config = config
         self._sessions: dict[str, _Debouncer] = {}
         self.filter = TelegramMessageFilter(config)
+
+    def check_access(self, chat_id: str) -> bool:
+        """Return whether the given chat ID is allowed."""
+        if not self._config.allow_chats:
+            return True
+        return chat_id in self._config.allow_chats
+
+    async def _prompt(self, session_key: str, text: str) -> str:
+        """Send a prompt to the runner and return the response."""
+        process = await self._runner.get_or_create(session_key)
+        return await process.prompt(text)
 
     async def receive(self, update: Update) -> tuple[ParsedMessage, str | None] | None:
         """Process an incoming Telegram update through the full pipeline.

@@ -181,8 +181,7 @@ class TelegramChannel:
         if update.message is None:
             return
 
-        chat_id_str = str(update.message.chat_id)
-        if self._config.allow_chats and chat_id_str not in self._config.allow_chats:
+        if not self._inbox.check_access(str(update.message.chat_id)):
             await update.message.reply_text("Access denied. Chat not allowed.")
             return
 
@@ -195,6 +194,9 @@ class TelegramChannel:
     async def _on_help(self, update: Update, _context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle /help command."""
         if update.message is None:
+            return
+
+        if not self._inbox.check_access(str(update.message.chat_id)):
             return
 
         await update.message.reply_text(

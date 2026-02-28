@@ -54,15 +54,18 @@ def _exclude_none(d: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in d.items() if v is not None}
 
 
-type _MediaParser = Callable[[Message], tuple[str, dict[str, Any] | None]]
+type _MediaParser = Callable[[Message], tuple[str, str, dict[str, Any] | None]]
+"""Returns (tag, formatted_text, metadata) where tag is the media label
+without any caption, and formatted_text includes the caption."""
 
 
-def _parse_photo(message: Message) -> tuple[str, dict[str, Any] | None]:
+def _parse_photo(message: Message) -> tuple[str, str, dict[str, Any] | None]:
+    tag = "[Photo]"
     caption = getattr(message, "caption", None) or ""
-    formatted = f"[Photo] {caption}" if caption else "[Photo]"
+    formatted = f"{tag} {caption}" if caption else tag
     photos = getattr(message, "photo", None) or []
     if not photos:
-        return formatted, None
+        return tag, formatted, None
     largest = photos[-1]
     metadata = _exclude_none(
         {
@@ -72,13 +75,13 @@ def _parse_photo(message: Message) -> tuple[str, dict[str, Any] | None]:
             "height": largest.height,
         }
     )
-    return formatted, metadata
+    return tag, formatted, metadata
 
 
-def _parse_audio(message: Message) -> tuple[str, dict[str, Any] | None]:
+def _parse_audio(message: Message) -> tuple[str, str, dict[str, Any] | None]:
     audio = getattr(message, "audio", None)
     if audio is None:
-        return "[Audio]", None
+        return "[Audio]", "[Audio]", None
     title = audio.title or "Unknown"
     performer = audio.performer or ""
     duration = audio.duration or 0
@@ -92,13 +95,14 @@ def _parse_audio(message: Message) -> tuple[str, dict[str, Any] | None]:
         }
     )
     label = f"{performer} - {title}" if performer else title
-    return f"[Audio: {label} ({duration}s)]", metadata
+    tag = f"[Audio: {label} ({duration}s)]"
+    return tag, tag, metadata
 
 
-def _parse_sticker(message: Message) -> tuple[str, dict[str, Any] | None]:
+def _parse_sticker(message: Message) -> tuple[str, str, dict[str, Any] | None]:
     sticker = getattr(message, "sticker", None)
     if sticker is None:
-        return "[Sticker]", None
+        return "[Sticker]", "[Sticker]", None
     emoji = sticker.emoji or ""
     set_name = sticker.set_name or ""
     metadata = _exclude_none(
@@ -113,16 +117,18 @@ def _parse_sticker(message: Message) -> tuple[str, dict[str, Any] | None]:
         }
     )
     label = f"{emoji} from {set_name}" if emoji else f"from {set_name}"
-    return f"[Sticker: {label}]", metadata
+    tag = f"[Sticker: {label}]"
+    return tag, tag, metadata
 
 
-def _parse_video(message: Message) -> tuple[str, dict[str, Any] | None]:
+def _parse_video(message: Message) -> tuple[str, str, dict[str, Any] | None]:
     video = getattr(message, "video", None)
-    duration = video.duration if video else 0
     caption = getattr(message, "caption", None) or ""
-    formatted = f"[Video: {duration}s] {caption}".strip() if caption else f"[Video: {duration}s]"
+    duration = video.duration if video else 0
+    tag = f"[Video: {duration}s]"
+    formatted = f"{tag} {caption}".strip() if caption else tag
     if video is None:
-        return formatted, None
+        return tag, formatted, None
     metadata = _exclude_none(
         {
             "file_id": video.file_id,
@@ -132,33 +138,32 @@ def _parse_video(message: Message) -> tuple[str, dict[str, Any] | None]:
             "duration": video.duration,
         }
     )
-    return formatted, metadata
+    return tag, formatted, metadata
 
 
-def _parse_voice(message: Message) -> tuple[str, dict[str, Any] | None]:
+def _parse_voice(message: Message) -> tuple[str, str, dict[str, Any] | None]:
     voice = getattr(message, "voice", None)
-    duration = voice.duration if voice else 0
     if voice is None:
-        return f"[Voice: {duration}s]", None
+        return "[Voice: 0s]", "[Voice: 0s]", None
     metadata = _exclude_none(
         {
             "file_id": voice.file_id,
             "duration": voice.duration,
         }
     )
-    return f"[Voice: {duration}s]", metadata
+    tag = f"[Voice: {voice.duration}s]"
+    return tag, tag, metadata
 
 
-def _parse_document(message: Message) -> tuple[str, dict[str, Any] | None]:
+def _parse_document(message: Message) -> tuple[str, str, dict[str, Any] | None]:
     document = getattr(message, "document", None)
     if document is None:
-        return "[Document]", None
+        return "[Document]", "[Document]", None
     file_name = document.file_name or "unknown"
     mime_type = document.mime_type or "unknown"
     caption = getattr(message, "caption", None) or ""
-    formatted = f"[Document: {file_name} ({mime_type})]"
-    if caption:
-        formatted = f"{formatted} {caption}"
+    tag = f"[Document: {file_name} ({mime_type})]"
+    formatted = f"{tag} {caption}" if caption else tag
     metadata = _exclude_none(
         {
             "file_id": document.file_id,
@@ -167,21 +172,21 @@ def _parse_document(message: Message) -> tuple[str, dict[str, Any] | None]:
             "mime_type": document.mime_type,
         }
     )
-    return formatted, metadata
+    return tag, formatted, metadata
 
 
-def _parse_video_note(message: Message) -> tuple[str, dict[str, Any] | None]:
+def _parse_video_note(message: Message) -> tuple[str, str, dict[str, Any] | None]:
     video_note = getattr(message, "video_note", None)
-    duration = video_note.duration if video_note else 0
     if video_note is None:
-        return f"[Video note: {duration}s]", None
+        return "[Video note: 0s]", "[Video note: 0s]", None
     metadata = _exclude_none(
         {
             "file_id": video_note.file_id,
             "duration": video_note.duration,
         }
     )
-    return f"[Video note: {duration}s]", metadata
+    tag = f"[Video note: {video_note.duration}s]"
+    return tag, tag, metadata
 
 
 _MEDIA_PARSERS: dict[str, _MediaParser] = {
@@ -193,49 +198,6 @@ _MEDIA_PARSERS: dict[str, _MediaParser] = {
     "document": _parse_document,
     "video_note": _parse_video_note,
 }
-
-
-def _media_tag(message: Message, msg_type: str) -> str:
-    """Return the media type tag without any caption text."""
-    if msg_type == "photo":
-        return "[Photo]"
-    if msg_type == "audio":
-        audio = getattr(message, "audio", None)
-        if audio is None:
-            return "[Audio]"
-        title = audio.title or "Unknown"
-        performer = audio.performer or ""
-        duration = audio.duration or 0
-        label = f"{performer} - {title}" if performer else title
-        return f"[Audio: {label} ({duration}s)]"
-    if msg_type == "sticker":
-        sticker = getattr(message, "sticker", None)
-        if sticker is None:
-            return "[Sticker]"
-        emoji = sticker.emoji or ""
-        set_name = sticker.set_name or ""
-        label = f"{emoji} from {set_name}" if emoji else f"from {set_name}"
-        return f"[Sticker: {label}]"
-    if msg_type == "video":
-        video = getattr(message, "video", None)
-        duration = video.duration if video else 0
-        return f"[Video: {duration}s]"
-    if msg_type == "voice":
-        voice = getattr(message, "voice", None)
-        duration = voice.duration if voice else 0
-        return f"[Voice: {duration}s]"
-    if msg_type == "document":
-        document = getattr(message, "document", None)
-        if document is None:
-            return "[Document]"
-        file_name = document.file_name or "unknown"
-        mime_type = document.mime_type or "unknown"
-        return f"[Document: {file_name} ({mime_type})]"
-    if msg_type == "video_note":
-        video_note = getattr(message, "video_note", None)
-        duration = video_note.duration if video_note else 0
-        return f"[Video note: {duration}s]"
-    return "[Unknown]"
 
 
 def _parse_content(
@@ -261,17 +223,16 @@ def _parse_content(
     if parser is None:
         return "[Unknown message type]", None
 
-    # When no caption override just delegate to the existing parser.
-    if caption is None:
-        return parser(message)
+    tag, formatted, metadata = parser(message)
 
-    # Run the parser for metadata only; rebuild the formatted text with the
-    # overridden caption so that mention-stripped text is used instead of the
-    # raw (possibly offset-mismatched) original.
-    _, metadata = parser(message)
-    tag = _media_tag(message, msg_type)
-    formatted = f"{tag} {caption}" if caption else tag
-    return formatted, metadata
+    # When no caption override, use the parser's own formatted text.
+    if caption is None:
+        return formatted, metadata
+
+    # Rebuild formatted text with the overridden caption so that
+    # mention-stripped text is used instead of the raw original.
+    rebuilt = f"{tag} {caption}" if caption else tag
+    return rebuilt, metadata
 
 
 def _format_prompt(text: str, metadata: dict[str, Any] | None) -> str:

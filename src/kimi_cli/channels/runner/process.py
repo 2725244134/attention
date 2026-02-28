@@ -22,12 +22,47 @@ from uuid import uuid4
 
 from loguru import logger
 
-from kimi_cli.channels.runner.messages import (
-    build_cancel_message,
-    build_initialize_message,
-    build_prompt_message,
-)
 from kimi_cli.utils.subprocess_env import get_clean_env
+from kimi_cli.wire.jsonrpc import (
+    ClientInfo,
+    JSONRPCCancelMessage,
+    JSONRPCInitializeMessage,
+    JSONRPCPromptMessage,
+)
+
+# ---------------------------------------------------------------------------
+# Wire message builders (inlined from messages.py)
+# ---------------------------------------------------------------------------
+
+
+def _build_prompt_message(prompt_id: str, user_input: str) -> str:
+    """Build a JSON-RPC prompt message string ready to write to worker stdin."""
+    return JSONRPCPromptMessage(
+        id=prompt_id,
+        params=JSONRPCPromptMessage.Params(user_input=user_input),
+    ).model_dump_json()
+
+
+def _build_cancel_message(prompt_id: str) -> str:
+    """Build a JSON-RPC cancel message string."""
+    return JSONRPCCancelMessage(id=prompt_id).model_dump_json()
+
+
+def _build_initialize_message() -> tuple[str, str]:
+    """Build a JSON-RPC initialize message string.
+
+    Returns:
+        (message_id, message_json) tuple.
+    """
+    msg_id = str(uuid4())
+    msg = JSONRPCInitializeMessage(
+        id=msg_id,
+        params=JSONRPCInitializeMessage.Params(
+            protocol_version="1.0",
+            client=ClientInfo(name="kimi-channel", version="1.0"),
+        ),
+    ).model_dump_json(exclude_none=True)
+    return msg_id, msg
 
 
 class SessionProcess:
@@ -104,9 +139,8 @@ class SessionProcess:
             )
 
             # Send initialize (fire-and-forget, don't wait for response)
-            _, init_msg = build_initialize_message()
+            _, init_msg = _build_initialize_message()
             await self._write(init_msg)
-            # We don't wait for initialize result — it's fire-and-forget.
             self._initialized = True
 
     async def stop(self) -> None:
@@ -163,7 +197,7 @@ class SessionProcess:
             self._event_buffer[prompt_id] = []
             self._current_prompt_id = prompt_id
 
-            msg = build_prompt_message(prompt_id, user_input)
+            msg = _build_prompt_message(prompt_id, user_input)
             await self._write(msg)
             self._last_activity = time.monotonic()
 
@@ -171,7 +205,7 @@ class SessionProcess:
                 result = await asyncio.wait_for(future, timeout=timeout)
             except TimeoutError:
                 # Send cancel
-                cancel_msg = build_cancel_message(prompt_id)
+                cancel_msg = _build_cancel_message(prompt_id)
                 await self._write(cancel_msg)
                 self._pending.pop(prompt_id, None)
                 self._event_buffer.pop(prompt_id, None)
@@ -190,7 +224,7 @@ class SessionProcess:
     @property
     def is_busy(self) -> bool:
         """Whether there is at least one in-flight prompt."""
-        return len(self._pending) > 0
+        return bool(self._pending)
 
     async def _write(self, message: str) -> None:
         """Write a message to the worker's stdin."""

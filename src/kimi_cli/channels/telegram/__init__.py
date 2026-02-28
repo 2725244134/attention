@@ -17,9 +17,5 @@ def create(config: TelegramChannelConfig, runner: ChannelRunner) -> TelegramChan
     """Factory for the Telegram channel."""
     from kimi_cli.channels.telegram.inbox import TelegramInbox
 
-    async def prompt(session_key: str, text: str) -> str:
-        process = await runner.get_or_create(session_key)
-        return await process.prompt(text)
-
-    inbox = TelegramInbox(prompt, config)
+    inbox = TelegramInbox(runner, config)
     return TelegramChannel(inbox, config, runner)

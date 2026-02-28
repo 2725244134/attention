@@ -10,6 +10,34 @@ from kimi_cli.channels.telegram.parse import ParsedMessage
 from kimi_cli.config import TelegramChannelConfig
 
 
+class _FakeProcess:
+    """Minimal stand-in for SessionProcess."""
+
+    def __init__(self, handler: object) -> None:
+        self._handler = handler
+
+    async def prompt(self, text: str) -> str:
+        return await self._handler(text)  # type: ignore[misc]
+
+
+class _FakeRunner:
+    """Minimal stand-in for ChannelRunner that delegates to a test callback."""
+
+    def __init__(self, handler: object) -> None:
+        self._handler = handler
+
+    async def get_or_create(self, session_key: str) -> _FakeProcess:
+        # Wrap so that prompt(text) calls handler(text) which calls the
+        # test's prompt(session_key, text) via a partial.
+        import functools
+
+        bound = functools.partial(self._real_prompt, session_key)
+        return _FakeProcess(bound)
+
+    async def _real_prompt(self, session_key: str, text: str) -> str:
+        return await self._handler(session_key, text)  # type: ignore[misc]
+
+
 @pytest.mark.asyncio
 async def test_fast_mentioned_messages_return_single_response(
     monkeypatch: pytest.MonkeyPatch,
@@ -21,7 +49,7 @@ async def test_fast_mentioned_messages_return_single_response(
         return f"ok:{session_key}:{text}"
 
     inbox = TelegramInbox(
-        prompt,
+        _FakeRunner(prompt),  # type: ignore[arg-type]
         TelegramChannelConfig(
             message_debounce_seconds=0.2,
             message_delay_seconds=1.0,
