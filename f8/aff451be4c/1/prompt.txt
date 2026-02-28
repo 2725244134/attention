@@ -1,0 +1,71 @@
+1. High：same-session serial 被破坏，当前实现会并发发起同一
+     session 的多个 prompt，且结果可能互相污染。关键点在
+     _running_task 在真正 await handler 前就被置空（src/kimi_cli/
+     channels/telegram/inbox.py:83），后续消息会再次创建新任务（src/
+     kimi_cli/channels/telegram/inbox.py:141），而 handler 注册为并
+     发处理（block=False，见 src/kimi_cli/channels/telegram/
+     channel.py:90）。同时 runner 把事件文本追加到“所有 pending
+     prompt”缓冲（src/kimi_cli/channels/runner/process.py:268），会
+     导致串流内容串线。我做了最小复现，max_active=2。
+  2. High：session_key 直接作为 Session 目录名使用，跨平台有硬错误
+     风险（Windows 文件名不允许 :）。make_session_key 固定拼接 chan
+     nel:id（src/kimi_cli/channels/base.py:18），Telegram parse 生
+     成该 key（src/kimi_cli/channels/telegram/parse.py:234），worker
+     直接拿它
+
+  Session.create/find（src/kimi_cli/channels/runner/worker.py:32），而
+     Session.create 用 session_id 直接建目录（src/kimi_cli/session.
+     py:102）。
+  3. Medium：group_policy 是配置假开关，当前基本未生效。配置声明了
+     group_policy（src/kimi_cli/config.py:153），运行时仅日志打印
+     （src/kimi_cli/channels/telegram/channel.py:81），实际逻辑仍
+     是“未 mention 且无上下文就忽略”（src/kimi_cli/channels/
+     telegram/inbox.py:105）。all 与 mention 行为没有真实分流。
+  4. Medium：mention 解析对 Telegram entity offset 的处理不稳，且和
+     媒体消息格式化文本混用会错位。当前直接在 content 上按
+     entity.offset/length 切片（src/kimi_cli/channels/telegram/pars
+     e.py:261），但媒体会先改写 content（例如加 [Photo]  前缀，见 s
+     rc/kimi_cli/channels/telegram/parse.py:61），offset 已不再对应
+     原文本；含 emoji 等字符时也容易错位。结果是群聊里 mention 识别
+     /剥离可能错误。
+  5. Low：TelegramInbox 的 session debouncer registry 只增不减，长期
+     运行会增长。字典初始化在 src/kimi_cli/channels/telegram/
+     inbox.py:171，新增在 src/kimi_cli/channels/telegram/
+     inbox.py:194，没有回收路径。
+  6. Low：token 缺失时不是 fast-fail，而是记录 error 后返回（src/
+     kimi_cli/channels/telegram/channel.py:75），上层会把它当“正常结
+     束”并退出流程（src/kimi_cli/channels/app.py:60）。对运维来说
+     像“启动成功后秒退”，可观测性不理想。
+
+---
+
+config_file = PosixPath('/home/cctop/.kimi/confi… │ │
+│ │            config_text = 'default_model =                    │ │
+│ │                          "custom-claude-sonnet"\ndefault_th… │ │
+│ │                          = false\n\n[models]\n\n[mode'+590   │ │
+│ │    default_config_file = PosixPath('/home/cctop/.kimi/confi… │ │
+│ │ is_default_config_file = True                                │ │
+│ ╰──────────────────────────────────────────────────────────────╯ │
+╰──────────────────────────────────────────────────────────────────╯
+ConfigError: Invalid TOML in configuration file 
+/home/cctop/.kimi/config.toml: Redefinition of an existing table
+
+---
+
+config应该设置telegram =true才对
+
+---
+
+[Request interrupted by user]
+
+---
+
+我的意思是在channel下面配置哪一个enable，先看到是否enabel再读channel.telegram
+
+---
+
+[Request interrupted by user]
+
+---
+
+不要用集合，直接通过 telegram = true
