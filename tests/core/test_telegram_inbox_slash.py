@@ -25,7 +25,7 @@ async def test_slash_command_bypasses_debouncer(monkeypatch: pytest.MonkeyPatch)
         ),
     )
 
-    result = await inbox.receive(SimpleNamespace())
+    result = await inbox.receive(SimpleNamespace())  # type: ignore[arg-type]
     assert result is not None
     parsed, response = result
     assert parsed.text == "/clear"
@@ -55,7 +55,7 @@ async def test_normal_message_still_uses_debouncer(monkeypatch: pytest.MonkeyPat
         ),
     )
 
-    result = await inbox.receive(SimpleNamespace())
+    result = await inbox.receive(SimpleNamespace())  # type: ignore[arg-type]
     assert result is not None
     parsed, response = result
     assert parsed.text == "hello"

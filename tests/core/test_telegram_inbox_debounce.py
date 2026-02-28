@@ -42,8 +42,8 @@ async def test_fast_mentioned_messages_return_single_response(
     )
 
     first_result, second_result = await asyncio.gather(
-        inbox.receive(first_update),
-        inbox.receive(second_update),
+        inbox.receive(first_update),  # type: ignore[arg-type]
+        inbox.receive(second_update),  # type: ignore[arg-type]
     )
 
     assert len(calls) == 1

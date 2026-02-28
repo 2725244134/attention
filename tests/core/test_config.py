@@ -8,8 +8,6 @@ from kimi_cli.config import (
     get_default_config,
     load_config_from_string,
 )
-from pydantic import SecretStr
-
 from kimi_cli.exception import ConfigError
 
 
