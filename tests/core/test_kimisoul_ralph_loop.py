@@ -18,6 +18,7 @@ from kimi_cli.soul import run_soul
 from kimi_cli.soul.agent import Agent, Runtime
 from kimi_cli.soul.context import Context
 from kimi_cli.soul.kimisoul import KimiSoul
+from kimi_cli.tape import FileTapeStore, TapeService
 from kimi_cli.tools.utils import ToolRejectedError
 from kimi_cli.utils.aioqueue import QueueShutDown
 from kimi_cli.wire import Wire
@@ -107,7 +108,6 @@ def _runtime_with_llm(runtime: Runtime, llm: LLM) -> Runtime:
         llm=llm,
         session=runtime.session,
         builtin_args=runtime.builtin_args,
-        denwa_renji=runtime.denwa_renji,
         approval=runtime.approval,
         labor_market=runtime.labor_market,
         environment=runtime.environment,
@@ -125,7 +125,13 @@ def _make_soul(
         toolset=toolset,
         runtime=_runtime_with_llm(runtime, llm),
     )
-    context = Context(file_backend=tmp_path / "history.jsonl")
+    context = Context(
+        tape_service=TapeService(
+            store=FileTapeStore(tmp_path / "tapes"),
+            archive_dir=tmp_path / "tape-archives",
+        ),
+        tape_name="history",
+    )
     return KimiSoul(agent, context=context), context
 
 
@@ -133,6 +139,7 @@ async def _run_and_collect_turns(
     soul: KimiSoul, user_input: str | list[ContentPart]
 ) -> list[str | list[ContentPart]]:
     turns: list[str | list[ContentPart]] = []
+    await soul.context.restore()
 
     async def _ui_loop_fn(wire: Wire) -> None:
         wire_ui = wire.ui_side(merge=True)
@@ -337,6 +344,7 @@ async def test_ralph_loop_stops_on_tool_rejected(runtime: Runtime, tmp_path: Pat
                 ),
                 Message(
                     role="tool",
+                    name="reject_tool",
                     content=[
                         TextPart(
                             text=(

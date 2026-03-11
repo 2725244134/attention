@@ -3,9 +3,6 @@ agent:
   extend: default
   tools:
     - "kimi_cli.tools.multiagent:Task"
-    # - "kimi_cli.tools.multiagent:CreateSubagent"
-    - "kimi_cli.tools.dmail:SendDMail"
-    # - "kimi_cli.tools.think:Think"
     - "kimi_cli.tools.todo:SetTodoList"
     - "kimi_cli.tools.shell:Shell"
     - "kimi_cli.tools.file:ReadFile"
@@ -16,3 +13,7 @@ agent:
     - "kimi_cli.tools.file:StrReplaceFile"
     - "kimi_cli.tools.web:SearchWeb"
     - "kimi_cli.tools.web:FetchURL"
+    - "kimi_cli.tools.tape:TapeInfo"
+    - "kimi_cli.tools.tape:TapeSearch"
+    - "kimi_cli.tools.tape:TapeHandoff"
+    - "kimi_cli.tools.tape:TapeReset"

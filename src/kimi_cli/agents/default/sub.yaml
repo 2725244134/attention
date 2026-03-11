@@ -7,6 +7,5 @@ agent:
   exclude_tools:
     - "kimi_cli.tools.multiagent:Task"
     - "kimi_cli.tools.multiagent:CreateSubagent"
-    - "kimi_cli.tools.dmail:SendDMail"
     - "kimi_cli.tools.todo:SetTodoList"
   subagents: # make sure no subagents are provided

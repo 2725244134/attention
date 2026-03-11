@@ -761,8 +761,8 @@ Common options are the same as the `kimi` command:
 # Specify work directory
 kimi-agent --work-dir /path/to/project
 
-# Continue previous session
-kimi-agent --continue
+# Explicitly create a new session
+kimi-agent --new-session
 
 # Use specific session
 kimi-agent --session <session-id>

@@ -1,17 +1,27 @@
 # Sessions and Context
 
-Kimi Code CLI automatically saves your conversation history, allowing you to continue previous work at any time.
+Kimi Code CLI automatically saves session state so you can continue work in the same workspace at any time. The current session model is tape-based: runtime context is restored from the active append-only tape instead of the old linear `context.jsonl` model.
 
 ## Session resuming
 
-Each time you start Kimi Code CLI, a new session is created. If you want to continue a previous conversation, there are several ways:
+By default, Kimi Code CLI reuses the stable session identity for the current workspace and entrypoint instead of creating a new UUID session every time. Shell, print, Wire, and ACP each resolve their own stable default session identity and map it to the active `tape`.
 
-**Continue the most recent session**
+**Reuse the default session**
 
-Use the `--continue` flag to continue the most recent session in the current working directory:
+Start Kimi Code CLI normally to reopen the default session:
 
 ```sh
-kimi --continue
+kimi
+```
+
+If you start in print mode or Wire mode, the CLI still reuses that entrypoint's own stable default session instead of silently creating a temporary session.
+
+**Create a fresh session explicitly**
+
+If you want to keep the current session and start a new `tape`, use `--new-session`:
+
+```sh
+kimi --new-session
 ```
 
 **Switch to a specific session**
@@ -26,7 +36,7 @@ kimi --session abc123
 
 Enter `/sessions` (or `/resume`) to view all sessions in the current working directory, and use arrow keys to select the session you want to switch to:
 
-```
+```text
 /sessions
 ```
 
@@ -34,34 +44,47 @@ The list shows each session's title and last update time, helping you find the c
 
 **Startup replay**
 
-When you continue an existing session, Kimi Code CLI will replay the previous conversation history so you can quickly understand the context. During replay, previous messages and AI responses will be displayed.
+When you reopen an existing session, Kimi Code CLI replays recent user turns so you can quickly recover the working context. Replay comes from `wire.jsonl`, while the actual prompt context is reconstructed from the active tape.
 
-## Clear and compact
+## Tapes, reset, and handoff
 
-As the conversation progresses, the context grows longer. Kimi Code CLI will automatically compress the context when needed to ensure the conversation can continue.
+Persistent session context now lives in the global `tapes/` store. Each session maps to a stable `tape_name`, which points to a dedicated JSONL file containing user messages, assistant messages, tool results, anchors, and runtime events.
 
-You can also manually manage the context using slash commands:
+If you want to mark a new context boundary without deleting history, use `/handoff`:
 
-**Clear context**
-
-Enter `/clear` to clear all context in the current session and start a fresh conversation:
-
-```
-/clear
+```text
+/handoff
+/handoff release-summary
+/handoff release-summary {"summary":"Keep this conclusion"}
 ```
 
-After clearing, the AI will forget all previous conversation content. You usually don't need to use this command; for new tasks, starting a new session is a better choice.
+`/handoff` appends a new anchor to the active tape. It does not rewrite history. If you pass plain text after the name, the command stores it as `summary` in the anchor `state`.
 
-**Compact context**
+If you want to reset the active tape to a fresh starting point, use `/reset`:
 
-Enter `/compact` to have the AI summarize the current conversation and replace the original context with the summary:
-
+```text
+/reset
+/reset --archive
 ```
-/compact
+
+`/reset` clears the active tape and immediately creates a new bootstrap anchor. With `--archive`, the previous tape is first copied into `tape-archives/`.
+
+## Querying and compacting context
+
+You can inspect the active tape directly:
+
+```text
+/tape:info
+/tape:anchors
+/tape:search build failure
 ```
 
-Compacting preserves key information while reducing token consumption. This is useful when the conversation is long but you still want to retain some context.
+- `/tape:info`: Show the current tape name, entry count, anchor count, latest anchor, and entries since the latest anchor.
+- `/tape:anchors`: List visible anchors in the current tape.
+- `/tape:search`: Query the current tape using Bub-compatible matching: case-insensitive substring search first, then optional `rapidfuzz` fuzzy matching.
+
+As conversations grow, use `/handoff` to create a new anchor boundary explicitly, or `/reset` to start a fresh tape. The CLI no longer provides `/compact` and no longer auto-compacts context.
 
 ::: tip
-The bottom status bar displays the current context usage (`context: xx%`), helping you understand when you need to clear or compact.
+The status bar shows current context usage (`context: xx%`), which helps you decide when to use `/handoff` or `/reset`.
 :::

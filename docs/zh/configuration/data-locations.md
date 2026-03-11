@@ -20,8 +20,11 @@ Kimi Code CLI 将所有数据存储在用户主目录下的 `~/.kimi/` 目录中
 ├── sessions/             # 会话数据
 │   └── <work-dir-hash>/
 │       └── <session-id>/
-│           ├── context.jsonl
 │           └── wire.jsonl
+├── tapes/                # 全局 tape store
+│   └── <workspace-hash>__<session-hash>.jsonl
+├── tape-archives/        # `/reset --archive` 的归档
+│   └── <tape-name>.jsonl.<timestamp>.bak
 ├── user-history/         # 输入历史
 │   └── <work-dir-hash>.jsonl
 └── logs/                 # 日志
@@ -73,17 +76,40 @@ OAuth 凭据存储在 `~/.kimi/credentials/` 目录下。通过 `/login` 登录 
 
 ## 会话数据
 
-会话数据按工作目录分组存储在 `~/.kimi/sessions/` 下。每个工作目录对应一个以路径 MD5 哈希命名的子目录，每个会话对应一个以会话 ID 命名的子目录。
+当前的会话数据分成两层：
 
-### `context.jsonl`
-
-上下文历史文件，以 JSONL 格式存储会话的消息历史。每行是一条消息（用户输入、模型回复、工具调用等）。
-
-Kimi Code CLI 使用此文件在 `--continue` 或 `--session` 时恢复会话上下文。
+- `sessions/`：按工作目录和会话 ID 组织的会话目录，主要保存 `wire.jsonl`
+- `tapes/`：全局 append-only `tape` store，保存真正的 prompt 上下文来源
 
 ### `wire.jsonl`
 
-Wire 消息记录文件，以 JSONL 格式存储会话中的 Wire 事件。用于会话回放和提取会话标题。
+`wire.jsonl` 仍然保存在 `~/.kimi/sessions/<work-dir-hash>/<session-id>/` 下，以 JSONL 格式记录会话中的 Wire 事件。它主要用于：
+
+- 启动回放
+- 提取会话标题
+- Web 和其他前端重放最近轮次
+
+### `tapes/<workspace-hash>__<session-hash>.jsonl`
+
+活动 `tape` 文件保存在 `~/.kimi/tapes/` 下。文件名由工作目录和会话 ID 映射得到的稳定 `tape_name` 组成。
+
+这是当前版本唯一的持久化 prompt 上下文来源。文件中会记录：
+
+- `message`
+- `tool_call`
+- `tool_result`
+- `anchor`
+- `event`
+
+恢复会话时，Kimi Code CLI 会从活动 `tape` 读取上下文，而不是依赖旧的 `context.jsonl`。
+
+### `tape-archives/`
+
+当你执行 `/reset --archive` 时，旧的活动 `tape` 会先复制到 `~/.kimi/tape-archives/`，然后再重置当前 `tape` 并写入新的 bootstrap anchor。
+
+::: warning 注意
+当前版本不再把 `context.jsonl` 作为主上下文存储格式，也不保证旧的 checkpoint / revert 语义继续可用。
+:::
 
 ## 输入历史
 
@@ -112,4 +138,3 @@ Wire 消息记录文件，以 JSONL 格式存储会话中的 Wire 事件。用�
 | 清理日志 | 删除 `~/.kimi/logs/` 目录 |
 | 清理 MCP 配置 | 删除 `~/.kimi/mcp.json` 或使用 `kimi mcp remove` |
 | 清理登录凭据 | 删除 `~/.kimi/credentials/` 目录或使用 `/logout` |
-

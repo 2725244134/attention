@@ -55,8 +55,8 @@ def _split_text(text: str, *, max_len: int = 4000) -> list[str]:
 _BOT_COMMANDS: list[BotCommand] = [
     BotCommand(command="start", description="Start bot"),
     BotCommand(command="help", description="Show command hints"),
-    BotCommand(command="clear", description="Clear current context"),
-    BotCommand(command="compact", description="Compact current context"),
+    BotCommand(command="reset", description="Reset current tape"),
+    BotCommand(command="handoff", description="Create a new handoff anchor"),
     BotCommand(command="init", description="Generate AGENTS.md"),
     BotCommand(command="yolo", description="Toggle auto-approve mode"),
 ]
@@ -201,11 +201,11 @@ class TelegramChannel:
 
         await update.message.reply_text(
             "Common commands:\n"
-            "/clear - Clear current context\n"
-            "/compact - Compact current context\n"
+            "/reset - Reset current tape\n"
+            "/handoff - Create a new anchor boundary\n"
             "/init - Analyze codebase and generate AGENTS.md\n"
             "/yolo - Toggle auto-approve mode\n"
-            "Tip: in groups, you can use /clear@botname format."
+            "Tip: in groups, you can use /reset@botname format."
         )
 
     async def _on_message(self, update: Update, _context: ContextTypes.DEFAULT_TYPE) -> None:

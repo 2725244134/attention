@@ -22,6 +22,7 @@ from kimi_cli.soul import run_soul
 from kimi_cli.soul.agent import Runtime, load_agent
 from kimi_cli.soul.context import Context
 from kimi_cli.soul.kimisoul import KimiSoul
+from kimi_cli.tape import TapeService
 from kimi_cli.utils.aioqueue import QueueShutDown
 from kimi_cli.utils.logging import logger, redirect_stderr_to_logger
 from kimi_cli.utils.path import shorten_home
@@ -75,7 +76,8 @@ class KimiCLI:
         Create a KimiCLI instance.
 
         Args:
-            session (Session): A session created by `Session.create` or `Session.continue_`.
+            session (Session): A session created by `Session.create`, `Session.default`,
+                or `Session.open_or_create`.
             config (Config | Path | None, optional): Configuration to use, or path to config file.
                 Defaults to None.
             model_name (str | None, optional): Name of the model to use. Defaults to None.
@@ -161,7 +163,8 @@ class KimiCLI:
             agent_file = DEFAULT_AGENT_FILE
         agent = await load_agent(agent_file, runtime, mcp_configs=mcp_configs or [])
 
-        context = Context(session.context_file)
+        tape_service = TapeService()
+        context = Context(tape_service=tape_service, tape_name=session.tape_name)
         await context.restore()
 
         soul = KimiSoul(agent, context=context)

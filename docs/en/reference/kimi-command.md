@@ -51,10 +51,10 @@ The working directory determines the root directory for file operations. Relativ
 
 | Option | Short | Description |
 |--------|-------|-------------|
-| `--continue` | `-C` | Continue the previous session in the current working directory |
-| `--session ID` | `-S` | Resume session with specified ID, creates new session if not exists |
+| `--new-session` | | Explicitly create a new session |
+| `--session ID` | `-S` | Switch to an existing session in the current working directory |
 
-`--continue` and `--session` are mutually exclusive.
+By default, startup reuses the stable default session for the current workspace and UI entrypoint. `--new-session` and `--session` are mutually exclusive.
 
 ## Input and commands
 

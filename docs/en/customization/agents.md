@@ -14,11 +14,11 @@ kimi --agent okabe
 
 The default agent, suitable for general use. Enabled tools:
 
-`Task`, `SetTodoList`, `Shell`, `ReadFile`, `ReadMediaFile`, `Glob`, `Grep`, `WriteFile`, `StrReplaceFile`, `SearchWeb`, `FetchURL`
+`Task`, `SetTodoList`, `Shell`, `ReadFile`, `ReadMediaFile`, `Glob`, `Grep`, `WriteFile`, `StrReplaceFile`, `SearchWeb`, `FetchURL`, `tape.info`, `tape.search`, `tape.handoff`, `tape.reset`
 
 ### `okabe`
 
-An experimental agent for testing new prompts and tools. Adds `SendDMail` on top of `default`.
+An experimental agent for trying prompt and tool changes. It currently keeps the same toolset as `default`.
 
 ## Custom agent files
 
@@ -292,15 +292,45 @@ The following are all built-in tools in Kimi Code CLI.
 |-----------|------|-------------|
 | `thought` | string | Thinking content |
 
-### `SendDMail`
+### `tape.info`
 
-- **Path**: `kimi_cli.tools.dmail:SendDMail`
-- **Description**: Send delayed message (D-Mail), for checkpoint rollback scenarios
+- **Path**: `kimi_cli.tools.tape:TapeInfo`
+- **Description**: Inspect the active tape summary
+
+No parameters.
+
+### `tape.search`
+
+- **Path**: `kimi_cli.tools.tape:TapeSearch`
+- **Description**: Search entries in the active tape
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `message` | string | Message to send |
-| `checkpoint_id` | int | Checkpoint ID to send back to (>= 0) |
+| `query` | string | Search text |
+| `kinds` | array | Optional entry kind filters |
+| `limit` | int | Maximum number of entries to return, default 10, max 20 |
+| `start` | string/null | Optional inclusive start timestamp (ISO-8601) |
+| `end` | string/null | Optional inclusive end timestamp (ISO-8601) |
+
+### `tape.handoff`
+
+- **Path**: `kimi_cli.tools.tape:TapeHandoff`
+- **Description**: Append a new handoff anchor to the active tape
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `name` | string | Anchor name, default `handoff` |
+| `summary` | string/null | Optional summary stored at `state.summary` |
+| `state` | object/null | Optional anchor metadata map |
+
+### `tape.reset`
+
+- **Path**: `kimi_cli.tools.tape:TapeReset`
+- **Description**: Reset the active tape and create a fresh bootstrap anchor
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `archive` | bool | Whether to archive the current tape before reset, default `false` |
 
 ### `CreateSubagent`
 

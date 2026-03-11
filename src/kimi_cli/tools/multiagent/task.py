@@ -10,6 +10,7 @@ from kimi_cli.soul.agent import Agent, Runtime
 from kimi_cli.soul.context import Context
 from kimi_cli.soul.kimisoul import KimiSoul
 from kimi_cli.soul.toolset import get_current_tool_call_or_none
+from kimi_cli.tape import FileTapeStore, TapeService
 from kimi_cli.tools.utils import load_desc
 from kimi_cli.utils.path import next_available_rotation
 from kimi_cli.wire import Wire
@@ -69,7 +70,13 @@ class Task(CallableTool2[Params]):
         self._session = runtime.session
 
     async def _get_subagent_context_file(self) -> Path:
-        """Generate a unique context file path for subagent."""
+        """Generate a unique tape file path for a subagent session.
+
+        This change intentionally gives each subagent its own standalone tape
+        file. It does not fork the parent tape and does not merge entries back
+        into the parent session. Tape fork / merge-back semantics are deferred
+        to the dedicated `add-tape-fork-isolation` change.
+        """
         main_context_file = self._session.context_file
         subagent_base_name = f"{main_context_file.stem}_sub"
         main_context_file.parent.mkdir(parents=True, exist_ok=True)  # just in case
@@ -125,7 +132,17 @@ class Task(CallableTool2[Params]):
                 _super_wire_send(msg)
 
         subagent_context_file = await self._get_subagent_context_file()
-        context = Context(file_backend=subagent_context_file)
+        # Use an isolated tape file for the subagent. This is a stopgap until
+        # dedicated fork / merge-back semantics land in `add-tape-fork-isolation`.
+        subagent_tape_service = TapeService(
+            store=FileTapeStore(subagent_context_file.parent),
+            archive_dir=subagent_context_file.parent / "archive",
+        )
+        context = Context(
+            tape_service=subagent_tape_service,
+            tape_name=subagent_context_file.stem,
+        )
+        await context.restore()
         soul = KimiSoul(agent, context=context)
 
         try:

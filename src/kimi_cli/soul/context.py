@@ -1,53 +1,48 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from pathlib import Path
 
-import aiofiles
-import aiofiles.os
+from kosong.contrib.context.tape import (
+    AsyncTapeManager,
+    TapeContext,
+    TapeEntry,
+    default_tape_context,
+)
 from kosong.message import Message
 
-from kimi_cli.soul.message import system
+from kimi_cli.tape import AnchorSummary, TapeInfo, TapeService
 from kimi_cli.utils.logging import logger
-from kimi_cli.utils.path import next_available_rotation
 
 
 class Context:
-    def __init__(self, file_backend: Path):
-        self._file_backend = file_backend
+    def __init__(
+        self,
+        *,
+        tape_service: TapeService,
+        tape_name: str,
+        tape_context: TapeContext | None = None,
+    ) -> None:
+        self._tape_service = tape_service
+        self._tape_name = tape_name
+        self._tape_context = tape_context or default_tape_context()
         self._history: list[Message] = []
         self._token_count: int = 0
-        self._next_checkpoint_id: int = 0
-        """The ID of the next checkpoint, starting from 0, incremented after each checkpoint."""
 
     async def restore(self) -> bool:
-        logger.debug("Restoring context from file: {file_backend}", file_backend=self._file_backend)
-        if self._history:
-            logger.error("The context storage is already modified")
-            raise RuntimeError("The context storage is already modified")
-        if not self._file_backend.exists():
-            logger.debug("No context file found, skipping restoration")
-            return False
-        if self._file_backend.stat().st_size == 0:
-            logger.debug("Empty context file, skipping restoration")
-            return False
+        logger.debug("Restoring context from tape: {tape}", tape=self._tape_name)
+        existed = self.file_backend.exists() and self.file_backend.stat().st_size > 0
+        await self._tape_service.ensure_bootstrap_anchor(self._tape_name)
+        await self.refresh()
+        return existed
 
-        async with aiofiles.open(self._file_backend, encoding="utf-8") as f:
-            async for line in f:
-                if not line.strip():
-                    continue
-                line_json = json.loads(line)
-                if line_json["role"] == "_usage":
-                    self._token_count = line_json["token_count"]
-                    continue
-                if line_json["role"] == "_checkpoint":
-                    self._next_checkpoint_id = line_json["id"] + 1
-                    continue
-                message = Message.model_validate(line_json)
-                self._history.append(message)
-
-        return True
+    async def refresh(self) -> None:
+        self._history = await self._tape_service.read_messages(
+            self._tape_name,
+            context=self._tape_context,
+        )
+        info = await self._tape_service.info(self._tape_name)
+        self._token_count = info.last_token_usage or 0
 
     @property
     def history(self) -> Sequence[Message]:
@@ -58,119 +53,52 @@ class Context:
         return self._token_count
 
     @property
-    def n_checkpoints(self) -> int:
-        return self._next_checkpoint_id
+    def file_backend(self) -> Path:
+        return self._tape_service.tape_path(self._tape_name)
 
     @property
-    def file_backend(self) -> Path:
-        return self._file_backend
+    def tape_name(self) -> str:
+        return self._tape_name
 
-    async def checkpoint(self, add_user_message: bool):
-        checkpoint_id = self._next_checkpoint_id
-        self._next_checkpoint_id += 1
-        logger.debug("Checkpointing, ID: {id}", id=checkpoint_id)
+    @property
+    def tape_service(self) -> TapeService:
+        return self._tape_service
 
-        async with aiofiles.open(self._file_backend, "a", encoding="utf-8") as f:
-            await f.write(json.dumps({"role": "_checkpoint", "id": checkpoint_id}) + "\n")
-        if add_user_message:
-            await self.append_message(
-                Message(role="user", content=[system(f"CHECKPOINT {checkpoint_id}")])
-            )
+    @property
+    def tape_context(self) -> TapeContext:
+        return self._tape_context
 
-    async def revert_to(self, checkpoint_id: int):
-        """
-        Revert the context to the specified checkpoint.
-        After this, the specified checkpoint and all subsequent content will be
-        removed from the context. File backend will be rotated.
+    @property
+    def tape_manager(self) -> AsyncTapeManager:
+        return self._tape_service.tape_manager
 
-        Args:
-            checkpoint_id (int): The ID of the checkpoint to revert to. 0 is the first checkpoint.
+    async def info(self) -> TapeInfo:
+        return await self._tape_service.info(self._tape_name)
 
-        Raises:
-            ValueError: When the checkpoint does not exist.
-            RuntimeError: When no available rotation path is found.
-        """
+    async def anchors(self, limit: int = 20) -> list[AnchorSummary]:
+        return await self._tape_service.anchors(self._tape_name, limit=limit)
 
-        logger.debug("Reverting checkpoint, ID: {id}", id=checkpoint_id)
-        if checkpoint_id >= self._next_checkpoint_id:
-            logger.error("Checkpoint {checkpoint_id} does not exist", checkpoint_id=checkpoint_id)
-            raise ValueError(f"Checkpoint {checkpoint_id} does not exist")
-
-        # rotate the context file
-        rotated_file_path = await next_available_rotation(self._file_backend)
-        if rotated_file_path is None:
-            logger.error("No available rotation path found")
-            raise RuntimeError("No available rotation path found")
-        await aiofiles.os.replace(self._file_backend, rotated_file_path)
-        logger.debug(
-            "Rotated context file: {rotated_file_path}", rotated_file_path=rotated_file_path
+    async def search(self, query: str, *, limit: int = 20) -> list[TapeEntry]:
+        return await self._tape_service.search(
+            self._tape_service.query_tape(self._tape_name).query(query).limit(limit)
         )
 
-        # restore the context until the specified checkpoint
-        self._history.clear()
-        self._token_count = 0
-        self._next_checkpoint_id = 0
-        async with (
-            aiofiles.open(rotated_file_path, encoding="utf-8") as old_file,
-            aiofiles.open(self._file_backend, "w", encoding="utf-8") as new_file,
-        ):
-            async for line in old_file:
-                if not line.strip():
-                    continue
+    async def handoff(
+        self,
+        name: str,
+        *,
+        state: dict[str, object] | None = None,
+    ) -> list[TapeEntry]:
+        entries = await self._tape_service.handoff(self._tape_name, name=name, state=state)
+        await self.refresh()
+        return entries
 
-                line_json = json.loads(line)
-                if line_json["role"] == "_checkpoint" and line_json["id"] == checkpoint_id:
-                    break
+    async def reset(self, *, archive: bool = False) -> str:
+        result = await self._tape_service.reset(self._tape_name, archive=archive)
+        await self.refresh()
+        return result
 
-                await new_file.write(line)
-                if line_json["role"] == "_usage":
-                    self._token_count = line_json["token_count"]
-                elif line_json["role"] == "_checkpoint":
-                    self._next_checkpoint_id = line_json["id"] + 1
-                else:
-                    message = Message.model_validate(line_json)
-                    self._history.append(message)
-
-    async def clear(self):
-        """
-        Clear the context history.
-        This is almost equivalent to revert_to(0), but without relying on the assumption
-        that the first checkpoint exists.
-        File backend will be rotated.
-
-        Raises:
-            RuntimeError: When no available rotation path is found.
-        """
-
-        logger.debug("Clearing context")
-
-        # rotate the context file
-        rotated_file_path = await next_available_rotation(self._file_backend)
-        if rotated_file_path is None:
-            logger.error("No available rotation path found")
-            raise RuntimeError("No available rotation path found")
-        await aiofiles.os.replace(self._file_backend, rotated_file_path)
-        self._file_backend.touch()
-        logger.debug(
-            "Rotated context file: {rotated_file_path}", rotated_file_path=rotated_file_path
-        )
-
-        self._history.clear()
-        self._token_count = 0
-        self._next_checkpoint_id = 0
-
-    async def append_message(self, message: Message | Sequence[Message]):
-        logger.debug("Appending message(s) to context: {message}", message=message)
-        messages = [message] if isinstance(message, Message) else message
-        self._history.extend(messages)
-
-        async with aiofiles.open(self._file_backend, "a", encoding="utf-8") as f:
-            for message in messages:
-                await f.write(message.model_dump_json(exclude_none=True) + "\n")
-
-    async def update_token_count(self, token_count: int):
-        logger.debug("Updating token count in context: {token_count}", token_count=token_count)
-        self._token_count = token_count
-
-        async with aiofiles.open(self._file_backend, "a", encoding="utf-8") as f:
-            await f.write(json.dumps({"role": "_usage", "token_count": token_count}) + "\n")
+    async def append_message(self, message: Message | Sequence[Message]) -> None:
+        messages = [message] if isinstance(message, Message) else list(message)
+        await self._tape_service.append_messages(self._tape_name, messages)
+        await self.refresh()

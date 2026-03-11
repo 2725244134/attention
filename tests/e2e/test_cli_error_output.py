@@ -107,7 +107,16 @@ See logs: {log_path}
     )
 
 
-def test_continue_without_previous_session_is_reported(tmp_path: Path) -> None:
+def test_help_shows_new_session_and_hides_continue(tmp_path: Path) -> None:
+    share_dir = tmp_path / "share"
+    result = _run_kimi(["--help"], share_dir=share_dir)
+
+    assert result.returncode == snapshot(0)
+    assert "--new-session" in result.stdout
+    assert "--continue" not in result.stdout
+
+
+def test_missing_explicit_session_is_reported(tmp_path: Path) -> None:
     share_dir = tmp_path / "share"
     work_dir = tmp_path / "work"
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -119,7 +128,8 @@ def test_continue_without_previous_session_is_reported(tmp_path: Path) -> None:
 
     result = _run_kimi(
         [
-            "--continue",
+            "--session",
+            "missing-session",
             "--print",
             "--yolo",
             "--prompt",
@@ -138,6 +148,6 @@ def test_continue_without_previous_session_is_reported(tmp_path: Path) -> None:
 Usage: python -m kimi_cli.cli [OPTIONS] COMMAND [ARGS]...
 Try 'python -m kimi_cli.cli -h' for help.
 Error:
-Invalid value for --continue: No previous session found for the working directory
+Invalid value for --session: Session not found for the working directory
 """
     )

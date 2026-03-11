@@ -35,8 +35,6 @@ def extract_key_argument(json_content: str | streamingjson.Lexer, tool_name: str
             if not isinstance(curr_args, dict) or not curr_args.get("name"):
                 return None
             key_argument = str(curr_args["name"])
-        case "SendDMail":
-            return None
         case "Think":
             if not isinstance(curr_args, dict) or not curr_args.get("thought"):
                 return None
@@ -79,6 +77,20 @@ def extract_key_argument(json_content: str | streamingjson.Lexer, tool_name: str
             if not isinstance(curr_args, dict) or not curr_args.get("url"):
                 return None
             key_argument = str(curr_args["url"])
+        case "tape.info":
+            return None
+        case "tape.search":
+            if not isinstance(curr_args, dict) or not curr_args.get("query"):
+                return None
+            key_argument = str(curr_args["query"])
+        case "tape.reset":
+            if not isinstance(curr_args, dict) or not curr_args.get("archive"):
+                return None
+            key_argument = "archive=true"
+        case "tape.handoff":
+            if not isinstance(curr_args, dict) or not curr_args.get("name"):
+                return None
+            key_argument = str(curr_args["name"])
         case _:
             if isinstance(json_content, streamingjson.Lexer):
                 # lexer.json_content is list[str] based on streamingjson source code

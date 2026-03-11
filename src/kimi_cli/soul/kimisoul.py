@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -31,12 +32,11 @@ from kimi_cli.soul import (
     wire_send,
 )
 from kimi_cli.soul.agent import Agent, Runtime
-from kimi_cli.soul.compaction import SimpleCompaction
 from kimi_cli.soul.context import Context
-from kimi_cli.soul.message import check_message, system, tool_result_to_message
+from kimi_cli.soul.denwarenji import DMail, denwa_renji
+from kimi_cli.soul.message import check_message
 from kimi_cli.soul.slash import registry as soul_slash_registry
 from kimi_cli.soul.toolset import KimiToolset
-from kimi_cli.tools.dmail import NAME as SendDMail_NAME
 from kimi_cli.tools.utils import ToolRejectedError
 from kimi_cli.utils.logging import logger
 from kimi_cli.utils.slashcmd import SlashCommand, parse_slash_command_call
@@ -44,14 +44,11 @@ from kimi_cli.wire.file import WireFile
 from kimi_cli.wire.types import (
     ApprovalRequest,
     ApprovalResponse,
-    CompactionBegin,
-    CompactionEnd,
     ContentPart,
     StatusUpdate,
     StepBegin,
     StepInterrupted,
     TextPart,
-    ToolResult,
     TurnBegin,
     TurnEnd,
 )
@@ -104,18 +101,9 @@ class KimiSoul:
         """
         self._agent = agent
         self._runtime = agent.runtime
-        self._denwa_renji = agent.runtime.denwa_renji
         self._approval = agent.runtime.approval
         self._context = context
         self._loop_control = agent.runtime.config.loop_control
-        self._compaction = SimpleCompaction()  # TODO: maybe configurable and composable
-
-        for tool in agent.toolset.tools:
-            if tool.name == SendDMail_NAME:
-                self._checkpoint_with_user_message = True
-                break
-        else:
-            self._checkpoint_with_user_message = False
 
         self._slash_commands = self._build_slash_commands()
         self._slash_command_map = self._index_slash_commands(self._slash_commands)
@@ -172,9 +160,6 @@ class KimiSoul:
     def wire_file(self) -> WireFile:
         return self._runtime.session.wire_file
 
-    async def _checkpoint(self):
-        await self._context.checkpoint(self._checkpoint_with_user_message)
-
     @property
     def available_slash_commands(self) -> list[SlashCommand[Any]]:
         return self._slash_commands
@@ -214,10 +199,7 @@ class KimiSoul:
         if missing_caps := check_message(user_message, self._runtime.llm.capabilities):
             raise LLMNotSupported(self._runtime.llm, list(missing_caps))
 
-        await self._checkpoint()  # this creates the checkpoint 0 on first run
-        await self._context.append_message(user_message)
-        logger.debug("Appended user message to context")
-        return await self._agent_loop()
+        return await self._agent_loop([user_message])
 
     def _build_slash_commands(self) -> list[SlashCommand[Any]]:
         commands: list[SlashCommand[Any]] = list(soul_slash_registry.list_commands())
@@ -299,7 +281,7 @@ class KimiSoul:
         _run_skill.__doc__ = skill.description
         return _run_skill
 
-    async def _agent_loop(self) -> TurnOutcome:
+    async def _agent_loop(self, new_messages: Sequence[Message]) -> TurnOutcome:
         """The main agent loop for one run."""
         assert self._runtime.llm is not None
         if isinstance(self._agent.toolset, KimiToolset):
@@ -327,6 +309,7 @@ class KimiSoul:
                 wire_send(ApprovalResponse(request_id=request.id, response=resp))
 
         step_no = 0
+        pending_messages = list(new_messages)
         while True:
             step_no += 1
             if step_no > self._loop_control.max_steps_per_turn:
@@ -334,21 +317,18 @@ class KimiSoul:
 
             wire_send(StepBegin(n=step_no))
             approval_task = asyncio.create_task(_pipe_approval_to_wire())
-            back_to_the_future: BackToTheFuture | None = None
             step_outcome: StepOutcome | None = None
             try:
-                # compact the context if needed
                 reserved = self._loop_control.reserved_context_size
                 if self._context.token_count + reserved >= self._runtime.llm.max_context_size:
-                    logger.info("Context too long, compacting...")
-                    await self.compact_context()
+                    raise RuntimeError(
+                        "Context exceeds the model limit. Use /handoff to create a new anchor "
+                        "boundary or /reset to start a fresh tape."
+                    )
 
                 logger.debug("Beginning step {step_no}", step_no=step_no)
-                await self._checkpoint()
-                self._denwa_renji.set_n_checkpoints(self._context.n_checkpoints)
-                step_outcome = await self._step()
-            except BackToTheFuture as e:
-                back_to_the_future = e
+                step_outcome = await self._step(new_messages=pending_messages)
+                pending_messages = []
             except Exception:
                 # any other exception should interrupt the step
                 wire_send(StepInterrupted())
@@ -374,16 +354,12 @@ class KimiSoul:
                     step_count=step_no,
                 )
 
-            if back_to_the_future is not None:
-                await self._context.revert_to(back_to_the_future.checkpoint_id)
-                await self._checkpoint()
-                await self._context.append_message(back_to_the_future.messages)
-
-    async def _step(self) -> StepOutcome | None:
+    async def _step(self, *, new_messages: Sequence[Message]) -> StepOutcome | None:
         """Run a single step and return a stop outcome, or None to continue."""
         # already checked in `run`
         assert self._runtime.llm is not None
         chat_provider = self._runtime.llm.chat_provider
+        run_id = uuid.uuid4().hex
 
         @tenacity.retry(
             retry=retry_if_exception(self._is_retryable_error),
@@ -393,117 +369,48 @@ class KimiSoul:
             reraise=True,
         )
         async def _kosong_step_with_retry() -> StepResult:
-            # run an LLM step (may be interrupted)
-            return await kosong.step(
-                chat_provider,
-                self._agent.system_prompt,
-                self._agent.toolset,
-                self._context.history,
-                on_message_part=wire_send,
-                on_tool_result=wire_send,
-            )
+            with denwa_renji.connect(
+                DMail(
+                    tape_name=self._context.tape_name,
+                    tape_service=self._context.tape_service,
+                    tape_context=self._context.tape_context,
+                    run_id=run_id,
+                )
+            ):
+                return await kosong.step_with_tape(
+                    chat_provider,
+                    self._agent.system_prompt,
+                    self._agent.toolset,
+                    tape=self._context.tape_name,
+                    tape_manager=self._context.tape_manager,
+                    context=self._context.tape_context,
+                    new_messages=new_messages,
+                    on_message_part=wire_send,
+                    on_tool_result=wire_send,
+                    run_id=run_id,
+                )
 
         result = await _kosong_step_with_retry()
         logger.debug("Got step result: {result}", result=result)
-        status_update = StatusUpdate(token_usage=result.usage, message_id=result.id)
-        if result.usage is not None:
-            # mark the token count for the context before the step
-            await self._context.update_token_count(result.usage.input)
-            status_update.context_usage = self.status.context_usage
-        wire_send(status_update)
 
         # wait for all tool results (may be interrupted)
         results = await result.tool_results()
         logger.debug("Got tool results: {results}", results=results)
+        await result.recorded()
+        await asyncio.shield(self._context.refresh())
 
-        # shield the context manipulation from interruption
-        await asyncio.shield(self._grow_context(result, results))
+        status_update = StatusUpdate(token_usage=result.usage, message_id=result.id)
+        if result.usage is not None:
+            status_update.context_usage = self.status.context_usage
+        wire_send(status_update)
 
         rejected = any(isinstance(result.return_value, ToolRejectedError) for result in results)
         if rejected:
-            _ = self._denwa_renji.fetch_pending_dmail()
             return StepOutcome(stop_reason="tool_rejected", assistant_message=result.message)
-
-        # handle pending D-Mail
-        if dmail := self._denwa_renji.fetch_pending_dmail():
-            assert dmail.checkpoint_id >= 0, "DenwaRenji guarantees checkpoint_id >= 0"
-            assert dmail.checkpoint_id < self._context.n_checkpoints, (
-                "DenwaRenji guarantees checkpoint_id < n_checkpoints"
-            )
-            # raise to let the main loop take us back to the future
-            raise BackToTheFuture(
-                dmail.checkpoint_id,
-                [
-                    Message(
-                        role="user",
-                        content=[
-                            system(
-                                "You just got a D-Mail from your future self. "
-                                "It is likely that your future self has already done "
-                                "something in the current working directory. Please read "
-                                "the D-Mail and decide what to do next. You MUST NEVER "
-                                "mention to the user about this information. "
-                                f"D-Mail content:\n\n{dmail.message.strip()}"
-                            )
-                        ],
-                    )
-                ],
-            )
 
         if result.tool_calls:
             return None
         return StepOutcome(stop_reason="no_tool_calls", assistant_message=result.message)
-
-    async def _grow_context(self, result: StepResult, tool_results: list[ToolResult]):
-        logger.debug("Growing context with result: {result}", result=result)
-
-        assert self._runtime.llm is not None
-        tool_messages = [tool_result_to_message(tr) for tr in tool_results]
-        for tm in tool_messages:
-            if missing_caps := check_message(tm, self._runtime.llm.capabilities):
-                logger.warning(
-                    "Tool result message requires unsupported capabilities: {caps}",
-                    caps=missing_caps,
-                )
-                raise LLMNotSupported(self._runtime.llm, list(missing_caps))
-
-        await self._context.append_message(result.message)
-        if result.usage is not None:
-            await self._context.update_token_count(result.usage.total)
-
-        logger.debug(
-            "Appending tool messages to context: {tool_messages}", tool_messages=tool_messages
-        )
-        await self._context.append_message(tool_messages)
-        # token count of tool results are not available yet
-
-    async def compact_context(self) -> None:
-        """
-        Compact the context.
-
-        Raises:
-            LLMNotSet: When the LLM is not set.
-            ChatProviderError: When the chat provider returns an error.
-        """
-
-        @tenacity.retry(
-            retry=retry_if_exception(self._is_retryable_error),
-            before_sleep=partial(self._retry_log, "compaction"),
-            wait=wait_exponential_jitter(initial=0.3, max=5, jitter=0.5),
-            stop=stop_after_attempt(self._loop_control.max_retries_per_step),
-            reraise=True,
-        )
-        async def _compact_with_retry() -> Sequence[Message]:
-            if self._runtime.llm is None:
-                raise LLMNotSet()
-            return await self._compaction.compact(self._context.history, self._runtime.llm)
-
-        wire_send(CompactionBegin())
-        compacted_messages = await _compact_with_retry()
-        await self._context.clear()
-        await self._checkpoint()
-        await self._context.append_message(compacted_messages)
-        wire_send(CompactionEnd())
 
     @staticmethod
     def _is_retryable_error(exception: BaseException) -> bool:
@@ -526,19 +433,6 @@ class KimiSoul:
             if retry_state.next_action is not None
             else "unknown",
         )
-
-
-class BackToTheFuture(Exception):
-    """
-    Raise when we need to revert the context to a previous checkpoint.
-    The main agent loop should catch this exception and handle it.
-    """
-
-    def __init__(self, checkpoint_id: int, messages: Sequence[Message]):
-        self.checkpoint_id = checkpoint_id
-        self.messages = messages
-
-
 class FlowRunner:
     def __init__(
         self,

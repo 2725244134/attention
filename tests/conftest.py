@@ -24,9 +24,8 @@ from kimi_cli.metadata import WorkDirMeta
 from kimi_cli.session import Session
 from kimi_cli.soul.agent import Agent, BuiltinSystemPromptArgs, LaborMarket, Runtime
 from kimi_cli.soul.approval import Approval
-from kimi_cli.soul.denwarenji import DenwaRenji
 from kimi_cli.soul.toolset import KimiToolset
-from kimi_cli.tools.dmail import SendDMail
+from kimi_cli.tape import session_tape_name
 from kimi_cli.tools.file.glob import Glob
 from kimi_cli.tools.file.grep_local import Grep
 from kimi_cli.tools.file.read import ReadFile
@@ -100,19 +99,15 @@ def builtin_args(temp_work_dir: KaosPath) -> BuiltinSystemPromptArgs:
 
 
 @pytest.fixture
-def denwa_renji() -> DenwaRenji:
-    """Create a DenwaRenji instance."""
-    return DenwaRenji()
-
-
-@pytest.fixture
 def session(temp_work_dir: KaosPath, temp_share_dir: Path) -> Session:
     """Create a Session instance."""
+    tape_name = session_tape_name("test", Path(str(temp_work_dir)))
     return Session(
         id="test",
         work_dir=temp_work_dir,
         work_dir_meta=WorkDirMeta(path=str(temp_work_dir), kaos=get_current_kaos().name),
-        context_file=temp_share_dir / "context.jsonl",
+        context_file=temp_share_dir / "tapes" / f"{tape_name}.jsonl",
+        tape_name=tape_name,
         wire_file=WireFile(path=temp_share_dir / "wire.jsonl"),
         title="Test Session",
         updated_at=0.0,
@@ -157,7 +152,6 @@ def runtime(
     config: Config,
     llm: LLM,
     builtin_args: BuiltinSystemPromptArgs,
-    denwa_renji: DenwaRenji,
     session: Session,
     approval: Approval,
     labor_market: LaborMarket,
@@ -168,7 +162,6 @@ def runtime(
         config=config,
         llm=llm,
         builtin_args=builtin_args,
-        denwa_renji=denwa_renji,
         session=session,
         approval=approval,
         labor_market=labor_market,
@@ -219,12 +212,6 @@ def task_tool(runtime: Runtime) -> Task:
 def create_subagent_tool(toolset: KimiToolset, runtime: Runtime) -> CreateSubagent:
     """Create a CreateSubagent tool instance."""
     return CreateSubagent(toolset, runtime)
-
-
-@pytest.fixture
-def send_dmail_tool(denwa_renji: DenwaRenji) -> SendDMail:
-    """Create a SendDMail tool instance."""
-    return SendDMail(denwa_renji)
 
 
 @pytest.fixture

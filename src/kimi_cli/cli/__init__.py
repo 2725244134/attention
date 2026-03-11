@@ -4,16 +4,22 @@ import asyncio
 import json
 import sys
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 import typer
 
 from kimi_cli.constant import VERSION
+from kimi_cli.session import SessionSource
 
 from .channel import cli as channel_cli
 from .info import cli as info_cli
 from .mcp import cli as mcp_cli
 from .web import cli as web_cli
+
+if TYPE_CHECKING:
+    from kaos.path import KaosPath
+
+    from kimi_cli.session import Session
 
 
 class Reload(Exception):
@@ -44,6 +50,42 @@ LLM friendly version: https://moonshotai.github.io/kimi-cli/llms.txt""",
 UIMode = Literal["shell", "print", "acp", "wire"]
 InputFormat = Literal["text", "stream-json"]
 OutputFormat = Literal["text", "stream-json"]
+
+
+def default_session_source(ui: UIMode) -> SessionSource:
+    """Resolve the stable default session source for a UI entrypoint."""
+    match ui:
+        case "shell":
+            return "shell"
+        case "print":
+            return "print"
+        case "wire":
+            return "wire"
+        case "acp":
+            return "acp"
+
+
+async def resolve_session(
+    work_dir: KaosPath,
+    *,
+    ui: UIMode,
+    session_id: str | None,
+    new_session: bool,
+) -> Session:
+    """Resolve the session for one CLI run."""
+    from kimi_cli.session import Session
+
+    if session_id is not None:
+        session = await Session.find(work_dir, session_id)
+        if session is None:
+            raise typer.BadParameter(
+                "Session not found for the working directory",
+                param_hint="--session",
+            )
+        return session
+    if new_session:
+        return await Session.create(work_dir)
+    return await Session.default(work_dir, default_session_source(ui))
 
 
 def _version_callback(value: bool) -> None:
@@ -99,15 +141,14 @@ def kimi(
         typer.Option(
             "--session",
             "-S",
-            help="Session ID to resume for the working directory. Default: new session.",
+            help="Existing session ID to use for the working directory.",
         ),
     ] = None,
-    continue_: Annotated[
+    new_session: Annotated[
         bool,
         typer.Option(
-            "--continue",
-            "-C",
-            help="Continue the previous session for the working directory. Default: no.",
+            "--new-session",
+            help="Create a fresh session instead of reusing the default session.",
         ),
     ] = False,
     config_string: Annotated[
@@ -366,7 +407,7 @@ def kimi(
             "--agent-file": agent_file is not None,
         },
         {
-            "--continue": continue_,
+            "--new-session": new_session,
             "--session": session_id is not None,
         },
         {
@@ -462,25 +503,18 @@ def kimi(
         Returns:
             The session and whether the run succeeded.
         """
+        session = await resolve_session(
+            work_dir,
+            ui=ui,
+            session_id=session_id,
+            new_session=new_session,
+        )
         if session_id is not None:
-            session = await Session.find(work_dir, session_id)
-            if session is None:
-                logger.info(
-                    "Session {session_id} not found, creating new session", session_id=session_id
-                )
-                session = await Session.create(work_dir, session_id)
             logger.info("Switching to session: {session_id}", session_id=session.id)
-        elif continue_:
-            session = await Session.continue_(work_dir)
-            if session is None:
-                raise typer.BadParameter(
-                    "No previous session found for the working directory",
-                    param_hint="--continue",
-                )
-            logger.info("Continuing previous session: {session_id}", session_id=session.id)
-        else:
-            session = await Session.create(work_dir)
+        elif new_session:
             logger.info("Created new session: {session_id}", session_id=session.id)
+        else:
+            logger.info("Using default session: {session_id}", session_id=session.id)
 
         instance = await KimiCLI.create(
             session,

@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from kimi_cli.metadata import WorkDirMeta, load_metadata
 from kimi_cli.session import Session as KimiCLISession
+from kimi_cli.tape import get_tapes_dir, session_tape_name
 from kimi_cli.web.models import Session
 from kimi_cli.wire.file import WireFile
 
@@ -88,6 +89,11 @@ class SessionIndexEntry:
     last_updated: datetime
     title: str
     metadata: SessionMetadata | None
+
+
+def _active_tape_path(session_id: str, work_dir: str) -> Path:
+    tape_name = session_tape_name(session_id, Path(work_dir))
+    return get_tapes_dir() / f"{tape_name}.jsonl"
 
 
 def load_session_metadata(session_dir: Path, session_id: str) -> SessionMetadata:
@@ -157,10 +163,18 @@ def _derive_title_from_wire(session_dir: Path) -> str:
 def _iter_session_dirs(wd: WorkDirMeta) -> list[tuple[Path, Path]]:
     session_dirs: list[tuple[Path, Path]] = []
 
-    # Latest sessions
-    for context_file in wd.sessions_dir.glob("*/context.jsonl"):
-        session_dir = context_file.parent
-        session_dirs.append((session_dir, context_file))
+    if wd.sessions_dir.exists():
+        for session_dir in wd.sessions_dir.iterdir():
+            if not session_dir.is_dir():
+                continue
+            tape_path = _active_tape_path(session_dir.name, wd.path)
+            if tape_path.exists():
+                session_dirs.append((session_dir, tape_path))
+                continue
+
+            legacy_context = session_dir / "context.jsonl"
+            if legacy_context.exists():
+                session_dirs.append((session_dir, legacy_context))
 
     # Legacy sessions
     for context_file in wd.sessions_dir.glob("*.jsonl"):
@@ -223,11 +237,13 @@ def _ensure_title(entry: SessionIndexEntry, *, refresh: bool) -> None:
 def _build_kimi_session(entry: SessionIndexEntry) -> KimiCLISession:
     from kaos.path import KaosPath
 
+    session_id = str(entry.session_id)
     return KimiCLISession(
-        id=str(entry.session_id),
+        id=session_id,
         work_dir=KaosPath.unsafe_from_local_path(Path(entry.work_dir)),
         work_dir_meta=entry.work_dir_meta,
         context_file=entry.context_file,
+        tape_name=session_tape_name(session_id, Path(entry.work_dir)),
         wire_file=WireFile(entry.session_dir / "wire.jsonl"),
         title=entry.title,
         updated_at=entry.last_updated.timestamp(),
@@ -465,7 +481,7 @@ def load_session_by_id(id: UUID) -> JointSession | None:
 
     for wd in global_metadata.work_dirs:
         session_dir = wd.sessions_dir / session_id_str
-        context_file = session_dir / "context.jsonl"
+        context_file = _active_tape_path(session_id_str, wd.path)
 
         if context_file.exists():
             last_updated = datetime.fromtimestamp(context_file.stat().st_mtime, tz=UTC)
@@ -484,8 +500,7 @@ def load_session_by_id(id: UUID) -> JointSession | None:
             _ensure_title(entry, refresh=True)
             return _build_joint_session(entry)
 
-        # Legacy sessions: context.jsonl stored directly in sessions_dir
-        legacy_context = wd.sessions_dir / f"{session_id_str}.jsonl"
+        legacy_context = session_dir / "context.jsonl"
         if legacy_context.exists():
             last_updated = datetime.fromtimestamp(legacy_context.stat().st_mtime, tz=UTC)
             session_metadata = load_session_metadata(session_dir, session_id_str)
@@ -494,6 +509,25 @@ def load_session_by_id(id: UUID) -> JointSession | None:
                 session_id=id,
                 session_dir=session_dir,
                 context_file=legacy_context,
+                work_dir=wd.path,
+                work_dir_meta=wd,
+                last_updated=last_updated,
+                title=title,
+                metadata=session_metadata,
+            )
+            _ensure_title(entry, refresh=True)
+            return _build_joint_session(entry)
+
+        # Legacy sessions: context.jsonl stored directly in sessions_dir
+        legacy_flat_context = wd.sessions_dir / f"{session_id_str}.jsonl"
+        if legacy_flat_context.exists():
+            last_updated = datetime.fromtimestamp(legacy_flat_context.stat().st_mtime, tz=UTC)
+            session_metadata = load_session_metadata(session_dir, session_id_str)
+            title = session_metadata.title if session_metadata.title else "Untitled"
+            entry = SessionIndexEntry(
+                session_id=id,
+                session_dir=session_dir,
+                context_file=legacy_flat_context,
                 work_dir=wd.path,
                 work_dir_meta=wd,
                 last_updated=last_updated,

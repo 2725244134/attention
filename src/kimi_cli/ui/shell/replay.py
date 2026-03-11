@@ -126,7 +126,7 @@ def _is_clear_command_input(user_input: str | list[ContentPart]) -> bool:
     call = parse_slash_command_call(text)
     if call is None:
         return False
-    return call.name in {"clear", "reset"}
+    return call.name == "reset"
 
 
 def _is_user_message(message: Message) -> bool:

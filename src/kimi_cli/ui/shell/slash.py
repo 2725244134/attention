@@ -301,12 +301,14 @@ def feedback(app: Shell, args: str):
     console.print(f"Please submit feedback at [underline]{ISSUE_URL}[/underline].")
 
 
-@registry.command(aliases=["reset"])
-async def clear(app: Shell, args: str):
-    """Clear the context"""
+@registry.command
+@shell_mode_registry.command
+async def reset(app: Shell, args: str):
+    """Reset the active tape"""
     if _ensure_kimi_soul(app) is None:
         return
-    await app.run_soul_command("/clear")
+    suffix = f" {args.strip()}" if args.strip() else ""
+    await app.run_soul_command(f"/reset{suffix}")
     raise Reload()
 
 

@@ -70,13 +70,30 @@ asyncio.run(main())
 """
 
 import asyncio
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from loguru import logger
 
 from kosong._generate import GenerateResult, generate
-from kosong.chat_provider import ChatProvider, ChatProviderError, StreamedMessagePart, TokenUsage
+from kosong.chat_provider import (
+    ChatProvider,
+    ChatProviderError,
+    StreamedMessagePart,
+    TokenUsage,
+)
+from kosong.contrib.context.tape import (
+    LAST_ANCHOR,
+    AsyncTapeManager,
+    InMemoryTapeStore,
+    TapeContext,
+    TapeEntry,
+    TapeManager,
+    TapeQuery,
+    TapeStore,
+)
 from kosong.message import Message, ToolCall
 from kosong.tooling import ToolResult, ToolResultFuture, Toolset
 from kosong.utils.aio import Callback
@@ -97,7 +114,16 @@ __all__ = [
     "generate",
     "GenerateResult",
     "step",
+    "step_with_tape",
     "StepResult",
+    "AsyncTapeManager",
+    "InMemoryTapeStore",
+    "LAST_ANCHOR",
+    "TapeContext",
+    "TapeEntry",
+    "TapeManager",
+    "TapeQuery",
+    "TapeStore",
 ]
 
 
@@ -130,18 +156,102 @@ async def step(
         asyncio.CancelledError: If the step is cancelled.
     """
 
+    return await _step_impl(
+        chat_provider=chat_provider,
+        system_prompt=system_prompt,
+        toolset=toolset,
+        history=history,
+        on_message_part=on_message_part,
+        on_tool_result=on_tool_result,
+    )
+
+
+async def step_with_tape(
+    chat_provider: ChatProvider,
+    system_prompt: str,
+    toolset: Toolset,
+    *,
+    tape: str,
+    tape_manager: TapeManager | AsyncTapeManager,
+    context: TapeContext | None = None,
+    new_messages: Sequence[Message] = (),
+    on_message_part: Callback[[StreamedMessagePart], None] | None = None,
+    on_tool_result: Callable[[ToolResult], None] | None = None,
+    run_id: str | None = None,
+) -> "StepResult":
+    """
+    Run one agent step from an append-only tape instead of a prebuilt message history.
+
+    The active `TapeContext` is resolved inside Kosong, and the completed turn is recorded back
+    through `TapeManager.record_chat()`.
+    """
+
+    history = [*await _read_tape_messages(tape_manager, tape, context=context), *new_messages]
+    run_id = run_id or uuid.uuid4().hex
+
+    try:
+        result = await _step_impl(
+            chat_provider=chat_provider,
+            system_prompt=system_prompt,
+            toolset=toolset,
+            history=history,
+            on_message_part=on_message_part,
+            on_tool_result=on_tool_result,
+        )
+    except (ChatProviderError, asyncio.CancelledError, Exception) as exc:
+        await _record_chat(
+            tape_manager=tape_manager,
+            tape=tape,
+            run_id=run_id,
+            system_prompt=system_prompt,
+            new_messages=new_messages,
+            assistant_message=None,
+            tool_calls=None,
+            tool_results=None,
+            usage=None,
+            chat_provider=chat_provider,
+            error=exc,
+        )
+        raise
+
+    record_task = asyncio.create_task(
+        _record_step_result(
+            tape_manager=tape_manager,
+            tape=tape,
+            run_id=run_id,
+            system_prompt=system_prompt,
+            new_messages=new_messages,
+            step_result=result,
+            chat_provider=chat_provider,
+        )
+    )
+    record_task.add_done_callback(_observe_task_exception)
+    object.__setattr__(result, "_record_task", record_task)
+    return result
+
+
+async def _step_impl(
+    *,
+    chat_provider: ChatProvider,
+    system_prompt: str,
+    toolset: Toolset,
+    history: Sequence[Message],
+    on_message_part: Callback[[StreamedMessagePart], None] | None,
+    on_tool_result: Callable[[ToolResult], None] | None,
+) -> "StepResult":
     tool_calls: list[ToolCall] = []
     tool_result_futures: dict[str, ToolResultFuture] = {}
 
-    def future_done_callback(future: ToolResultFuture):
-        if on_tool_result:
-            try:
-                result = future.result()
-                on_tool_result(result)
-            except asyncio.CancelledError:
-                return
+    def future_done_callback(future: ToolResultFuture) -> None:
+        if on_tool_result is None:
+            return
+        try:
+            result = future.result()
+            on_tool_result(result)
+        except asyncio.CancelledError:
+            return
 
-    async def on_tool_call(tool_call: ToolCall):
+    async def on_tool_call(tool_call: ToolCall) -> None:
         tool_calls.append(tool_call)
         result = toolset.handle(tool_call)
 
@@ -150,9 +260,10 @@ async def step(
             future.add_done_callback(future_done_callback)
             future.set_result(result)
             tool_result_futures[tool_call.id] = future
-        else:
-            result.add_done_callback(future_done_callback)
-            tool_result_futures[tool_call.id] = result
+            return
+
+        result.add_done_callback(future_done_callback)
+        tool_result_futures[tool_call.id] = result
 
     try:
         result = await generate(
@@ -164,11 +275,7 @@ async def step(
             on_tool_call=on_tool_call,
         )
     except (ChatProviderError, asyncio.CancelledError):
-        # cancel all the futures to avoid hanging tasks
-        for future in tool_result_futures.values():
-            future.remove_done_callback(future_done_callback)
-            future.cancel()
-        await asyncio.gather(*tool_result_futures.values(), return_exceptions=True)
+        await _cancel_tool_result_futures(tool_result_futures, future_done_callback)
         raise
 
     return StepResult(
@@ -177,6 +284,128 @@ async def step(
         result.usage,
         tool_calls,
         tool_result_futures,
+    )
+
+
+async def _cancel_tool_result_futures(
+    tool_result_futures: dict[str, ToolResultFuture],
+    future_done_callback: Callable[[ToolResultFuture], None],
+) -> None:
+    for future in tool_result_futures.values():
+        future.remove_done_callback(future_done_callback)
+        future.cancel()
+    await asyncio.gather(*tool_result_futures.values(), return_exceptions=True)
+
+
+async def _resolve_tool_results(
+    tool_calls: Sequence[ToolCall],
+    tool_result_futures: dict[str, ToolResultFuture],
+) -> list[ToolResult]:
+    try:
+        results: list[ToolResult] = []
+        for tool_call in tool_calls:
+            future = tool_result_futures[tool_call.id]
+            result = await future
+            results.append(result)
+        return results
+    finally:
+        for future in tool_result_futures.values():
+            future.cancel()
+        await asyncio.gather(*tool_result_futures.values(), return_exceptions=True)
+
+
+def _observe_task_exception(task: asyncio.Task[Any]) -> None:
+    try:
+        task.exception()
+    except (asyncio.CancelledError, Exception):
+        return
+
+
+async def _read_tape_messages(
+    tape_manager: TapeManager | AsyncTapeManager,
+    tape: str,
+    *,
+    context: TapeContext | None,
+) -> list[Message]:
+    if isinstance(tape_manager, AsyncTapeManager):
+        return await tape_manager.read_messages(tape, context=context)
+    return tape_manager.read_messages(tape, context=context)
+
+
+async def _record_chat(
+    *,
+    tape_manager: TapeManager | AsyncTapeManager,
+    tape: str,
+    run_id: str,
+    system_prompt: str,
+    new_messages: Sequence[Message],
+    assistant_message: Message | None,
+    tool_calls: list[ToolCall] | None,
+    tool_results: list[ToolResult] | None,
+    usage: TokenUsage | None,
+    chat_provider: ChatProvider,
+    error: str | BaseException | dict[str, Any] | None,
+) -> None:
+    if isinstance(tape_manager, AsyncTapeManager):
+        await tape_manager.record_chat(
+            tape=tape,
+            run_id=run_id,
+            system_prompt=system_prompt,
+            new_messages=new_messages,
+            assistant_message=assistant_message,
+            tool_calls=tool_calls,
+            tool_results=tool_results,
+            provider=chat_provider.name,
+            model=chat_provider.model_name,
+            usage=usage,
+            error=error,
+        )
+        return
+
+    tape_manager.record_chat(
+        tape=tape,
+        run_id=run_id,
+        system_prompt=system_prompt,
+        new_messages=new_messages,
+        assistant_message=assistant_message,
+        tool_calls=tool_calls,
+        tool_results=tool_results,
+        provider=chat_provider.name,
+        model=chat_provider.model_name,
+        usage=usage,
+        error=error,
+    )
+
+
+async def _record_step_result(
+    *,
+    tape_manager: TapeManager | AsyncTapeManager,
+    tape: str,
+    run_id: str,
+    system_prompt: str,
+    new_messages: Sequence[Message],
+    step_result: "StepResult",
+    chat_provider: ChatProvider,
+) -> None:
+    error: str | BaseException | dict[str, Any] | None = None
+    tool_results: list[ToolResult] | None = None
+    try:
+        tool_results = await step_result.tool_results()
+    except (asyncio.CancelledError, Exception) as exc:
+        error = exc
+
+    await _record_chat(
+        tape_manager=tape_manager,
+        tape=tape,
+        run_id=run_id,
+        system_prompt=system_prompt,
+        new_messages=new_messages,
+        assistant_message=step_result.message,
+        tool_calls=step_result.tool_calls,
+        tool_results=tool_results,
+        usage=step_result.usage,
+        chat_provider=chat_provider,
+        error=error,
     )
 
 
@@ -197,20 +426,26 @@ class StepResult:
     _tool_result_futures: dict[str, ToolResultFuture]
     """@private The futures of the results of the spawned tool calls."""
 
+    _tool_results_task: asyncio.Task[list[ToolResult]] | None = None
+    """@private Shared resolver task for tool results."""
+
+    _record_task: asyncio.Task[None] | None = None
+    """@private Background tape recording task for tape-aware runtime."""
+
     async def tool_results(self) -> list[ToolResult]:
         """All the tool results returned by corresponding tool calls."""
         if not self._tool_result_futures:
             return []
+        task = self._tool_results_task
+        if task is None:
+            task = asyncio.create_task(
+                _resolve_tool_results(self.tool_calls, self._tool_result_futures)
+            )
+            task.add_done_callback(_observe_task_exception)
+            object.__setattr__(self, "_tool_results_task", task)
+        return await task
 
-        try:
-            results: list[ToolResult] = []
-            for tool_call in self.tool_calls:
-                future = self._tool_result_futures[tool_call.id]
-                result = await future
-                results.append(result)
-            return results
-        finally:
-            # one exception should cancel all the futures to avoid hanging tasks
-            for future in self._tool_result_futures.values():
-                future.cancel()
-            await asyncio.gather(*self._tool_result_futures.values(), return_exceptions=True)
+    async def recorded(self) -> None:
+        """Wait until tape-aware background recording finishes."""
+        if self._record_task is not None:
+            await self._record_task

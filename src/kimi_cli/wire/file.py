@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-import aiofiles
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from kimi_cli.utils.logging import logger
@@ -96,21 +95,8 @@ class WireFile:
         if not self.path.exists():
             return
         try:
-            async with aiofiles.open(self.path, encoding="utf-8") as f:
-                async for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        parsed = parse_wire_file_line(line)
-                    except Exception:
-                        logger.exception(
-                            "Failed to parse line in wire file {file}:", file=self.path
-                        )
-                        continue
-                    if isinstance(parsed, WireFileMetadata):
-                        continue
-                    yield parsed
+            for record in _read_records_sync(self.path):
+                yield record
         except Exception:
             logger.exception("Failed to read wire file {file}:", file=self.path)
 
@@ -123,12 +109,34 @@ class WireFile:
 
     async def append_record(self, record: WireMessageRecord) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        needs_header = not self.path.exists() or self.path.stat().st_size == 0
-        async with aiofiles.open(self.path, mode="a", encoding="utf-8") as f:
-            if needs_header:
-                metadata = WireFileMetadata(protocol_version=self.protocol_version)
-                await f.write(_dump_line(metadata))
-            await f.write(_dump_line(record))
+        _append_record_sync(self.path, self.protocol_version, record)
+
+
+def _append_record_sync(path: Path, protocol_version: str, record: WireMessageRecord) -> None:
+    needs_header = not path.exists() or path.stat().st_size == 0
+    with path.open("a", encoding="utf-8") as f:
+        if needs_header:
+            metadata = WireFileMetadata(protocol_version=protocol_version)
+            f.write(_dump_line(metadata))
+        f.write(_dump_line(record))
+
+
+def _read_records_sync(path: Path) -> list[WireMessageRecord]:
+    records: list[WireMessageRecord] = []
+    with path.open(encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                parsed = parse_wire_file_line(line)
+            except Exception:
+                logger.exception("Failed to parse line in wire file {file}:", file=path)
+                continue
+            if isinstance(parsed, WireFileMetadata):
+                continue
+            records.append(parsed)
+    return records
 
 
 def _dump_line(model: BaseModel) -> str:

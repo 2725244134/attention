@@ -21,7 +21,6 @@ from kimi_cli.llm import LLM
 from kimi_cli.session import Session
 from kimi_cli.skill import Skill, discover_skills_from_roots, index_skills, resolve_skills_roots
 from kimi_cli.soul.approval import Approval
-from kimi_cli.soul.denwarenji import DenwaRenji
 from kimi_cli.soul.toolset import KimiToolset
 from kimi_cli.utils.environment import Environment
 from kimi_cli.utils.logging import logger
@@ -69,7 +68,6 @@ class Runtime:
     llm: LLM | None  # we do not freeze the `Runtime` dataclass because LLM can be changed
     session: Session
     builtin_args: BuiltinSystemPromptArgs
-    denwa_renji: DenwaRenji
     approval: Approval
     labor_market: LaborMarket
     environment: Environment
@@ -116,7 +114,6 @@ class Runtime:
                 KIMI_AGENTS_MD=agents_md or "",
                 KIMI_SKILLS=skills_formatted or "No skills found.",
             ),
-            denwa_renji=DenwaRenji(),
             approval=Approval(yolo=yolo),
             labor_market=LaborMarket(),
             environment=environment,
@@ -131,7 +128,6 @@ class Runtime:
             llm=self.llm,
             session=self.session,
             builtin_args=self.builtin_args,
-            denwa_renji=DenwaRenji(),  # subagent must have its own DenwaRenji
             approval=self.approval.share(),
             labor_market=LaborMarket(),  # fixed subagent has its own LaborMarket
             environment=self.environment,
@@ -146,7 +142,6 @@ class Runtime:
             llm=self.llm,
             session=self.session,
             builtin_args=self.builtin_args,
-            denwa_renji=DenwaRenji(),  # subagent must have its own DenwaRenji
             approval=self.approval.share(),
             labor_market=self.labor_market,  # dynamic subagent shares LaborMarket with main agent
             environment=self.environment,
@@ -231,7 +226,6 @@ async def load_agent(
         Config: runtime.config,
         BuiltinSystemPromptArgs: runtime.builtin_args,
         Session: runtime.session,
-        DenwaRenji: runtime.denwa_renji,
         Approval: runtime.approval,
         LaborMarket: runtime.labor_market,
         Environment: runtime.environment,

@@ -72,7 +72,6 @@ def test_pyinstaller_datas():
                 f"src/kimi_cli/deps/bin/{'rg.exe' if platform.system() == 'Windows' else 'rg'}",
                 "kimi_cli/deps/bin",
             ),
-            ("src/kimi_cli/prompts/compact.md", "kimi_cli/prompts"),
             ("src/kimi_cli/prompts/init.md", "kimi_cli/prompts"),
             (
                 "src/kimi_cli/skills/kimi-cli-help/SKILL.md",
@@ -81,10 +80,6 @@ def test_pyinstaller_datas():
             (
                 "src/kimi_cli/skills/skill-creator/SKILL.md",
                 "kimi_cli/skills/skill-creator",
-            ),
-            (
-                "src/kimi_cli/tools/dmail/dmail.md",
-                "kimi_cli/tools/dmail",
             ),
             (
                 "src/kimi_cli/tools/file/glob.md",
@@ -114,6 +109,10 @@ def test_pyinstaller_datas():
             ("src/kimi_cli/tools/multiagent/task.md", "kimi_cli/tools/multiagent"),
             ("src/kimi_cli/tools/shell/bash.md", "kimi_cli/tools/shell"),
             ("src/kimi_cli/tools/shell/powershell.md", "kimi_cli/tools/shell"),
+            ("src/kimi_cli/tools/tape/handoff.md", "kimi_cli/tools/tape"),
+            ("src/kimi_cli/tools/tape/info.md", "kimi_cli/tools/tape"),
+            ("src/kimi_cli/tools/tape/reset.md", "kimi_cli/tools/tape"),
+            ("src/kimi_cli/tools/tape/search.md", "kimi_cli/tools/tape"),
             (
                 "src/kimi_cli/tools/think/think.md",
                 "kimi_cli/tools/think",
@@ -141,7 +140,6 @@ def test_pyinstaller_hiddenimports():
         [
             "kimi_cli.tools",
             "kimi_cli.tools.display",
-            "kimi_cli.tools.dmail",
             "kimi_cli.tools.file",
             "kimi_cli.tools.file.glob",
             "kimi_cli.tools.file.grep_local",
@@ -154,6 +152,7 @@ def test_pyinstaller_hiddenimports():
             "kimi_cli.tools.multiagent.create",
             "kimi_cli.tools.multiagent.task",
             "kimi_cli.tools.shell",
+            "kimi_cli.tools.tape",
             "kimi_cli.tools.test",
             "kimi_cli.tools.think",
             "kimi_cli.tools.todo",

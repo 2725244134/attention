@@ -67,10 +67,10 @@
 
 ### `/debug`
 
-显示当前上下文的调试信息，包括：
-- 消息数量和 token 数
-- 检查点数量
-- 完整的消息历史
+显示当前活动 `tape` 的调试信息，包括：
+- 当前 `tape` 名称和文件路径
+- 当前恢复出的消息数量和 token 数
+- 完整的 prompt 消息历史
 
 调试信息会在分页器中显示，按 `q` 退出。
 
@@ -102,17 +102,55 @@
 
 使用方向键选择会话，按 `Enter` 确认切换，按 `Ctrl-C` 取消。
 
-### `/clear`
+### `/reset`
 
-清空当前会话的上下文，开始新的对话。
+重置当前活动 `tape`，并立即创建新的 bootstrap anchor。
 
-别名：`/reset`
+可以追加 `--archive`，先把旧 `tape` 归档到 `tape-archives/`，再执行重置。
 
-### `/compact`
+::: info 说明
+当前的 `/reset` 是 tape-native 操作，不会再去重写旧的 `context.jsonl` 或 checkpoint 状态。
+:::
 
-手动压缩上下文，减少 token 使用。
+### `/handoff`
 
-当上下文过长时，Kimi Code CLI 会自动触发压缩。此命令可手动触发压缩过程。
+向当前活动 `tape` 追加一个新的 anchor，用来显式切换上下文边界。
+
+示例：
+
+```text
+/handoff
+/handoff release-summary
+/handoff release-summary {"summary":"保留当前结论"}
+```
+
+如果在名称后追加普通文本，系统会把这段文本作为 `summary` 写入 anchor `state`。如果追加的是 JSON 对象，则会原样作为 `state` 持久化。
+
+当上下文接近模型上限时，Kimi Code CLI 不再自动压缩历史；你需要通过 `/handoff` 显式建立新的 anchor 边界，或使用 `/reset` 启动新的 tape。
+
+### `/tape:info`
+
+显示当前活动 `tape` 的摘要信息，包括：
+- `tape` 名称
+- 条目数
+- anchor 数
+- 最近一个 anchor
+- 最近 anchor 之后的条目数
+- 最近一次记录到的 token 使用量
+
+### `/tape:anchors`
+
+列出当前活动 `tape` 中可见的 anchor 及其 `state`。
+
+### `/tape:search`
+
+查询当前活动 `tape` 中的条目：
+
+```text
+/tape:search build failure
+```
+
+搜索策略与 Bub 对齐，优先做大小写无关的子串匹配，必要时回退到基于 `rapidfuzz` 的模糊匹配。
 
 ## Skills
 

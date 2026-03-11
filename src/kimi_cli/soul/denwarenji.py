@@ -1,39 +1,48 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+
+from kosong.contrib.context.tape import TapeContext
+
+from kimi_cli.tape import TapeService
 
 
-class DMail(BaseModel):
-    message: str = Field(description="The message to send.")
-    checkpoint_id: int = Field(description="The checkpoint to send the message back to.", ge=0)
-    # TODO: allow restoring filesystem state to the checkpoint
+@dataclass(frozen=True, slots=True)
+class DMail:
+    """Runtime tape context exposed to tape-native tools."""
+
+    tape_name: str
+    tape_service: TapeService
+    tape_context: TapeContext
+    run_id: str
 
 
-class DenwaRenjiError(Exception):
-    pass
+_current_dmail = ContextVar[DMail | None]("current_dmail", default=None)
 
 
 class DenwaRenji:
-    def __init__(self):
-        self._pending_dmail: DMail | None = None
-        self._n_checkpoints: int = 0
+    """Bind and expose the active tape context for the current tool call."""
 
-    def send_dmail(self, dmail: DMail):
-        """Send a D-Mail. Intended to be called by the SendDMail tool."""
-        if self._pending_dmail is not None:
-            raise DenwaRenjiError("Only one D-Mail can be sent at a time")
-        if dmail.checkpoint_id < 0:
-            raise DenwaRenjiError("The checkpoint ID can not be negative")
-        if dmail.checkpoint_id >= self._n_checkpoints:
-            raise DenwaRenjiError("There is no checkpoint with the given ID")
-        self._pending_dmail = dmail
+    def current_dmail(self) -> DMail | None:
+        return _current_dmail.get()
 
-    def set_n_checkpoints(self, n_checkpoints: int):
-        """Set the number of checkpoints. Intended to be called by the soul."""
-        self._n_checkpoints = n_checkpoints
+    def require_dmail(self) -> DMail:
+        dmail = self.current_dmail()
+        if dmail is None:
+            raise RuntimeError("No active DMail context is bound for the current tool call.")
+        return dmail
 
-    def fetch_pending_dmail(self) -> DMail | None:
-        """Fetch a pending D-Mail. Intended to be called by the soul."""
-        pending_dmail = self._pending_dmail
-        self._pending_dmail = None
-        return pending_dmail
+    @contextmanager
+    def connect(self, dmail: DMail) -> Iterator[DMail]:
+        token = _current_dmail.set(dmail)
+        try:
+            yield dmail
+        finally:
+            _current_dmail.reset(token)
+
+
+denwa_renji = DenwaRenji()
+

@@ -14,11 +14,11 @@ kimi --agent okabe
 
 默认 Agent，适合通常情况使用。启用的工具：
 
-`Task`、`SetTodoList`、`Shell`、`ReadFile`、`ReadMediaFile`、`Glob`、`Grep`、`WriteFile`、`StrReplaceFile`、`SearchWeb`、`FetchURL`
+`Task`、`SetTodoList`、`Shell`、`ReadFile`、`ReadMediaFile`、`Glob`、`Grep`、`WriteFile`、`StrReplaceFile`、`SearchWeb`、`FetchURL`、`tape.info`、`tape.search`、`tape.handoff`、`tape.reset`
 
 ### `okabe`
 
-实验性 Agent，用于实验新的提示词和工具。在 `default` 的基础上额外启用 `SendDMail`。
+实验性 Agent，用于实验新的提示词和工具。目前沿用 `default` 的工具集。
 
 ## 自定义 Agent 文件
 
@@ -292,15 +292,45 @@ agent:
 |------|------|------|
 | `thought` | string | 思考内容 |
 
-### `SendDMail`
+### `tape.info`
 
-- **路径**：`kimi_cli.tools.dmail:SendDMail`
-- **描述**：发送延迟消息（D-Mail），用于检查点回滚场景
+- **路径**：`kimi_cli.tools.tape:TapeInfo`
+- **描述**：查看当前活动 `tape` 的摘要信息
+
+无参数。
+
+### `tape.search`
+
+- **路径**：`kimi_cli.tools.tape:TapeSearch`
+- **描述**：查询当前活动 `tape` 中的条目
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
-| `message` | string | 要发送的消息 |
-| `checkpoint_id` | int | 要发送回的检查点 ID（>= 0） |
+| `query` | string | 查询文本 |
+| `kinds` | array | 可选的条目类型过滤 |
+| `limit` | int | 返回结果上限，默认 10，最大 20 |
+| `start` | string/null | 可选的起始时间（ISO-8601） |
+| `end` | string/null | 可选的结束时间（ISO-8601） |
+
+### `tape.handoff`
+
+- **路径**：`kimi_cli.tools.tape:TapeHandoff`
+- **描述**：为当前活动 `tape` 追加新的 handoff anchor
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `name` | string | anchor 名称，默认 `handoff` |
+| `summary` | string/null | 可选摘要，会写入 `state.summary` |
+| `state` | object/null | 可选的 anchor 元数据字典 |
+
+### `tape.reset`
+
+- **路径**：`kimi_cli.tools.tape:TapeReset`
+- **描述**：重置当前活动 `tape`，并立即建立新的 bootstrap anchor
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `archive` | bool | 是否在重置前归档当前 `tape`，默认 `false` |
 
 ### `CreateSubagent`
 

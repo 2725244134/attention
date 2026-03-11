@@ -626,6 +626,92 @@ Replace specific strings within a specified file.
                     "type": "object",
                 },
             ),
+            Tool(
+                name="tape.info",
+                description="Get information about the current tape, such as number of entries and anchors.\n",
+                parameters={"properties": {}, "type": "object"},
+            ),
+            Tool(
+                name="tape.search",
+                description="Search for entries in the current tape that match the query. Returns a list of matching entries.\n",
+                parameters={
+                    "properties": {
+                        "query": {
+                            "description": "The search query string.",
+                            "type": "string",
+                        },
+                        "kinds": {
+                            "description": "Optional list of entry kinds to filter search results.",
+                            "items": {"type": "string"},
+                            "type": "array",
+                        },
+                        "limit": {
+                            "default": 10,
+                            "description": "Maximum number of search results to return.",
+                            "maximum": 20,
+                            "minimum": 1,
+                            "type": "integer",
+                        },
+                        "start": {
+                            "anyOf": [{"type": "string"}, {"type": "null"}],
+                            "default": None,
+                            "description": "Optional start date to filter entries (ISO format).",
+                        },
+                        "end": {
+                            "anyOf": [{"type": "string"}, {"type": "null"}],
+                            "default": None,
+                            "description": "Optional end date to filter entries (ISO format).",
+                        },
+                    },
+                    "required": ["query"],
+                    "type": "object",
+                },
+            ),
+            Tool(
+                name="tape.handoff",
+                description="""\
+Add a handoff anchor to the current tape.
+
+You may provide `summary` and/or `state` to persist metadata on the new anchor.
+""",
+                parameters={
+                    "properties": {
+                        "name": {
+                            "default": "handoff",
+                            "description": "The name of the handoff anchor to add.",
+                            "type": "string",
+                        },
+                        "summary": {
+                            "anyOf": [{"type": "string"}, {"type": "null"}],
+                            "default": None,
+                            "description": "Optional summary text to store at state.summary.",
+                        },
+                        "state": {
+                            "anyOf": [
+                                {"additionalProperties": True, "type": "object"},
+                                {"type": "null"},
+                            ],
+                            "default": None,
+                            "description": "Optional anchor metadata to persist together with the new anchor.",
+                        },
+                    },
+                    "type": "object",
+                },
+            ),
+            Tool(
+                name="tape.reset",
+                description="Reset the current tape, optionally archiving it.\n",
+                parameters={
+                    "properties": {
+                        "archive": {
+                            "default": False,
+                            "description": "Archive the current tape before resetting it.",
+                            "type": "boolean",
+                        }
+                    },
+                    "type": "object",
+                },
+            ),
         ]
     )
 
@@ -794,6 +880,10 @@ At any time, you should be HELPFUL and POLITE, CONCISE and ACCURATE, PATIENT and
                     "StrReplaceFile",
                     "SearchWeb",
                     "FetchURL",
+                    "tape.info",
+                    "tape.search",
+                    "tape.handoff",
+                    "tape.reset",
                 ],
             ),
         ]

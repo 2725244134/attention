@@ -34,6 +34,10 @@ def test_load_default_agent_spec():
             "kimi_cli.tools.file:StrReplaceFile",
             "kimi_cli.tools.web:SearchWeb",
             "kimi_cli.tools.web:FetchURL",
+            "kimi_cli.tools.tape:TapeInfo",
+            "kimi_cli.tools.tape:TapeSearch",
+            "kimi_cli.tools.tape:TapeHandoff",
+            "kimi_cli.tools.tape:TapeReset",
         ]
     )
     subagents = {
@@ -56,7 +60,6 @@ def test_load_default_agent_spec():
         [
             "kimi_cli.tools.multiagent:Task",
             "kimi_cli.tools.multiagent:CreateSubagent",
-            "kimi_cli.tools.dmail:SendDMail",
             "kimi_cli.tools.todo:SetTodoList",
         ]
     )
@@ -73,6 +76,10 @@ def test_load_default_agent_spec():
             "kimi_cli.tools.file:StrReplaceFile",
             "kimi_cli.tools.web:SearchWeb",
             "kimi_cli.tools.web:FetchURL",
+            "kimi_cli.tools.tape:TapeInfo",
+            "kimi_cli.tools.tape:TapeSearch",
+            "kimi_cli.tools.tape:TapeHandoff",
+            "kimi_cli.tools.tape:TapeReset",
         ]
     )
     sub_subagents = {
@@ -163,6 +170,10 @@ agent:
                 "kimi_cli.tools.file:StrReplaceFile",
                 "kimi_cli.tools.web:SearchWeb",
                 "kimi_cli.tools.web:FetchURL",
+                "kimi_cli.tools.tape:TapeInfo",
+                "kimi_cli.tools.tape:TapeSearch",
+                "kimi_cli.tools.tape:TapeHandoff",
+                "kimi_cli.tools.tape:TapeReset",
             ]
         )
         assert spec.exclude_tools == snapshot(

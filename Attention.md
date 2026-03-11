@@ -41,13 +41,14 @@ shell UI, ACP server mode for IDE integrations, and MCP tool loading.
   `KIMI_AGENTS_MD`).
 - **Tooling**: `src/kimi_cli/soul/toolset.py` loads tools by import path, injects dependencies,
   and runs tool calls. Built-in tools live in `src/kimi_cli/tools/` (shell, file, web, todo,
-  multiagent, dmail, think). MCP tools are loaded via `fastmcp`; CLI management is in
+  multiagent, think). MCP tools are loaded via `fastmcp`; CLI management is in
   `src/kimi_cli/mcp.py` and stored in the share dir.
 - **Subagents**: `LaborMarket` in `src/kimi_cli/soul/agent.py` manages fixed and dynamic
   subagents. The Task tool (`src/kimi_cli/tools/multiagent/`) spawns them.
 - **Core loop**: `src/kimi_cli/soul/kimisoul.py` is the main agent loop. It accepts user input,
-  handles slash commands (`src/kimi_cli/soul/slash.py`), appends to `Context`
-  (`src/kimi_cli/soul/context.py`), calls the LLM (kosong), runs tools, and performs compaction
+  handles slash commands (`src/kimi_cli/soul/slash.py`), restores prompt context from the active
+  tape through `Context` (`src/kimi_cli/soul/context.py`), calls the LLM via
+  `kosong.step_with_tape(...)`, runs tools, and performs compaction
   (`src/kimi_cli/soul/compaction.py`) when needed.
 - **Approvals**: `src/kimi_cli/soul/approval.py` mediates user approvals for tool actions; the
   soul forwards approval requests over `Wire` for UI handling.
@@ -69,8 +70,8 @@ shell UI, ACP server mode for IDE integrations, and MCP tool loading.
   toolset), and `LaborMarket` (subagent registry).
 - `src/kimi_cli/soul/kimisoul.py`: `KimiSoul.run(...)` is the loop boundary; it emits Wire
   messages and executes tools via `KimiToolset`.
-- `src/kimi_cli/soul/context.py`: conversation history + checkpoints; used by DMail for
-  checkpointed replies.
+- `src/kimi_cli/soul/context.py`: thin adapter over `TapeService` + `TapeContext`; exposes the
+  active tape, restored prompt history, reset/handoff/query helpers, and token usage.
 - `src/kimi_cli/soul/toolset.py`: load tools, run tool calls, bridge to MCP tools.
 - `src/kimi_cli/ui/*`: shell/print/acp frontends; they consume `Wire` messages.
 - `src/kimi_cli/wire/*`: event types and transport used between soul and UI.
@@ -79,7 +80,7 @@ shell UI, ACP server mode for IDE integrations, and MCP tool loading.
 
 - `src/kimi_cli/agents/`: built-in agent YAML specs and prompts
 - `src/kimi_cli/prompts/`: shared prompt templates
-- `src/kimi_cli/soul/`: core runtime/loop, context, compaction, approvals
+- `src/kimi_cli/soul/`: core runtime/loop, tape-backed context, compaction, approvals
 - `src/kimi_cli/tools/`: built-in tools
 - `src/kimi_cli/ui/`: UI frontends (shell/print/acp/wire)
 - `src/kimi_cli/acp/`: ACP server components

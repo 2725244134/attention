@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -13,6 +14,12 @@ from kimi_cli.soul import wire_send
 from kimi_cli.soul.agent import load_agents_md
 from kimi_cli.soul.context import Context
 from kimi_cli.soul.message import system
+from kimi_cli.tape import FileTapeStore, TapeService
+from kimi_cli.tape.render import (
+    render_tape_anchors,
+    render_tape_info_list,
+    render_tape_search,
+)
 from kimi_cli.utils.slashcmd import SlashCommandRegistry
 from kimi_cli.wire.types import StatusUpdate, TextPart
 
@@ -36,7 +43,15 @@ async def init(soul: KimiSoul, args: str):
     from kimi_cli.soul.kimisoul import KimiSoul
 
     with tempfile.TemporaryDirectory() as temp_dir:
-        tmp_context = Context(file_backend=Path(temp_dir) / "context.jsonl")
+        # `/init` runs in a disposable tape instead of forking the active one.
+        # Merge-back and inherited subagent tape semantics belong to
+        # `add-tape-fork-isolation`, not to this migration.
+        tmp_tape_service = TapeService(
+            store=FileTapeStore(Path(temp_dir) / "tapes"),
+            archive_dir=Path(temp_dir) / "tape-archives",
+        )
+        tmp_context = Context(tape_service=tmp_tape_service, tape_name="init")
+        await tmp_context.restore()
         tmp_soul = KimiSoul(soul.agent, context=tmp_context)
         await tmp_soul.run(prompts.INIT)
 
@@ -50,25 +65,49 @@ async def init(soul: KimiSoul, args: str):
 
 
 @registry.command
-async def compact(soul: KimiSoul, args: str):
-    """Compact the context"""
-    if soul.context.n_checkpoints == 0:
-        wire_send(TextPart(text="The context is empty."))
+async def reset(soul: KimiSoul, args: str):
+    """Reset the active tape"""
+    archive = args.strip() == "--archive"
+    logger.info("Running `/reset`, archive={archive}", archive=archive)
+    result = await soul.context.reset(archive=archive)
+    wire_send(TextPart(text=f"Active tape has been reset. {result}"))
+    wire_send(StatusUpdate(context_usage=soul.status.context_usage))
+
+
+@registry.command
+async def handoff(soul: KimiSoul, args: str):
+    """Append a new handoff anchor to the active tape"""
+    name, state = _parse_handoff_args(args)
+    logger.info("Running `/handoff` with name={name}", name=name)
+    await soul.context.handoff(name, state=state)
+    wire_send(TextPart(text=f"Created handoff anchor `{name}`."))
+    wire_send(StatusUpdate(context_usage=soul.status.context_usage))
+
+
+@registry.command(name="tape:info")
+async def tape_info(soul: KimiSoul, args: str):
+    """Show active tape information"""
+    info = await soul.context.info()
+    wire_send(TextPart(text=render_tape_info_list(info)))
+
+
+@registry.command(name="tape:anchors")
+async def tape_anchors(soul: KimiSoul, args: str):
+    """List visible anchors from the active tape"""
+    anchors = await soul.context.anchors()
+    wire_send(TextPart(text=render_tape_anchors(anchors)))
+
+
+@registry.command(name="tape:search")
+async def tape_search(soul: KimiSoul, args: str):
+    """Search the active tape"""
+    query = args.strip()
+    if not query:
+        wire_send(TextPart(text="Usage: /tape:search <query>"))
         return
 
-    logger.info("Running `/compact`")
-    await soul.compact_context()
-    wire_send(TextPart(text="The context has been compacted."))
-    wire_send(StatusUpdate(context_usage=soul.status.context_usage))
-
-
-@registry.command(aliases=["reset"])
-async def clear(soul: KimiSoul, args: str):
-    """Clear the context"""
-    logger.info("Running `/clear`")
-    await soul.context.clear()
-    wire_send(TextPart(text="The context has been cleared."))
-    wire_send(StatusUpdate(context_usage=soul.status.context_usage))
+    entries = await soul.context.search(query)
+    wire_send(TextPart(text=render_tape_search(entries)))
 
 
 @registry.command
@@ -80,3 +119,28 @@ async def yolo(soul: KimiSoul, args: str):
     else:
         soul.runtime.approval.set_yolo(True)
         wire_send(TextPart(text="You only live once! All actions will be auto-approved."))
+
+
+def _parse_handoff_args(args: str) -> tuple[str, dict[str, object] | None]:
+    text = args.strip()
+    if not text:
+        return "handoff", None
+
+    if text.startswith("{"):
+        loaded = json.loads(text)
+        if not isinstance(loaded, dict):
+            raise ValueError("Handoff state must be a JSON object.")
+        return "handoff", loaded
+
+    parts = text.split(maxsplit=1)
+    name = parts[0]
+    if len(parts) == 1:
+        return name, None
+
+    rest = parts[1].strip()
+    if rest.startswith("{"):
+        loaded = json.loads(rest)
+        if not isinstance(loaded, dict):
+            raise ValueError("Handoff state must be a JSON object.")
+        return name, loaded
+    return name, {"summary": rest}

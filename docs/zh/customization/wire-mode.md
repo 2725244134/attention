@@ -761,8 +761,8 @@ kimi-agent
 # 指定工作目录
 kimi-agent --work-dir /path/to/project
 
-# 继续上一个会话
-kimi-agent --continue
+# 显式创建新会话
+kimi-agent --new-session
 
 # 使用指定会话
 kimi-agent --session <session-id>

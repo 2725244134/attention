@@ -67,10 +67,10 @@ Reload the configuration file without exiting Kimi Code CLI.
 
 ### `/debug`
 
-Display debug information for the current context, including:
-- Number of messages and tokens
-- Number of checkpoints
-- Complete message history
+Display debug information for the active tape, including:
+- Current tape name and file path
+- Number of restored prompt messages and tokens
+- Complete prompt message history
 
 Debug information is displayed in a pager, press `q` to exit.
 
@@ -102,17 +102,55 @@ Alias: `/resume`
 
 Use arrow keys to select a session, press `Enter` to confirm switch, press `Ctrl-C` to cancel.
 
-### `/clear`
+### `/reset`
 
-Clear the current session's context and start a new conversation.
+Reset the active tape and immediately create a new bootstrap anchor.
 
-Alias: `/reset`
+You can pass `--archive` to archive the previous tape into `tape-archives/` before the reset happens.
 
-### `/compact`
+::: info
+`/reset` is now a tape-native operation. It no longer rewrites the old `context.jsonl` or checkpoint state.
+:::
 
-Manually compact the context to reduce token usage.
+### `/handoff`
 
-When the context is too long, Kimi Code CLI will automatically trigger compaction. This command allows manually triggering the compaction process.
+Append a new anchor to the active tape so you can explicitly cut a new context boundary.
+
+Examples:
+
+```text
+/handoff
+/handoff release-summary
+/handoff release-summary {"summary":"Keep this conclusion"}
+```
+
+If you pass plain text after the name, Kimi Code CLI stores it as `summary` in the anchor `state`. If you pass a JSON object, that object is persisted as the anchor `state`.
+
+When context approaches the model limit, Kimi Code CLI no longer auto-compacts history. Use `/handoff` to create a new anchor boundary explicitly, or `/reset` to start a fresh tape.
+
+### `/tape:info`
+
+Show a summary of the active tape, including:
+- Tape name
+- Entry count
+- Anchor count
+- Latest anchor
+- Entries since the latest anchor
+- Most recent recorded token usage
+
+### `/tape:anchors`
+
+List visible anchors in the active tape together with their `state`.
+
+### `/tape:search`
+
+Query entries in the active tape:
+
+```text
+/tape:search build failure
+```
+
+Matching follows the Bub-compatible strategy: case-insensitive substring search first, then optional `rapidfuzz` fuzzy matching.
 
 ## Skills
 

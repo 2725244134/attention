@@ -3,13 +3,15 @@ from __future__ import annotations
 import json
 import os
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
 from kaos.path import KaosPath
+from kosong.contrib.context.tape import TapeEntry
 from kosong.message import Message
 
-from kimi_cli.session import Session
+from kimi_cli.session import Session, default_session_id
 from kimi_cli.wire.file import WireFileMetadata, WireMessageRecord
 from kimi_cli.wire.protocol import WIRE_PROTOCOL_VERSION
 from kimi_cli.wire.types import TextPart, TurnBegin
@@ -28,6 +30,7 @@ def isolated_share_dir(monkeypatch, tmp_path: Path) -> Path:
 
     monkeypatch.setattr("kimi_cli.share.get_share_dir", _get_share_dir)
     monkeypatch.setattr("kimi_cli.metadata.get_share_dir", _get_share_dir)
+    monkeypatch.setattr("kimi_cli.tape.service.get_share_dir", _get_share_dir)
     return share_dir
 
 
@@ -64,7 +67,30 @@ def _write_wire_metadata(session_dir: Path):
 def _write_context_message(context_file: Path, text: str):
     context_file.parent.mkdir(parents=True, exist_ok=True)
     message = Message(role="user", content=[TextPart(text=text)])
-    context_file.write_text(message.model_dump_json(exclude_none=True) + "\n", encoding="utf-8")
+    entry = TapeEntry.message(message)
+    stored = TapeEntry(
+        id=1,
+        kind=entry.kind,
+        payload=entry.payload,
+        meta=entry.meta,
+        date=entry.date,
+    )
+    context_file.write_text(json.dumps(asdict(stored), ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _write_tape_entries(context_file: Path, entries: list[TapeEntry]):
+    context_file.parent.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for index, entry in enumerate(entries, start=1):
+        stored = TapeEntry(
+            id=index,
+            kind=entry.kind,
+            payload=entry.payload,
+            meta=entry.meta,
+            date=entry.date,
+        )
+        lines.append(json.dumps(asdict(stored), ensure_ascii=False))
+    context_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 async def test_create_sets_fallback_title(isolated_share_dir: Path, work_dir: KaosPath):
@@ -102,16 +128,110 @@ async def test_list_sorts_by_updated_and_titles(isolated_share_dir: Path, work_d
     assert sessions[1].title.startswith("old session title")
 
 
-async def test_continue_without_last_returns_none(isolated_share_dir: Path, work_dir: KaosPath):
-    result = await Session.continue_(work_dir)
-    assert result is None
+async def test_default_session_reuses_same_identity(
+    isolated_share_dir: Path, work_dir: KaosPath
+):
+    first = await Session.default(work_dir, "shell")
+    _write_context_message(first.context_file, "persisted user message")
+
+    second = await Session.default(work_dir, "shell")
+
+    assert first.id == default_session_id("shell")
+    assert second.id == first.id
+    assert second.context_file.read_text(encoding="utf-8") == first.context_file.read_text(
+        encoding="utf-8"
+    )
+
+
+async def test_default_sessions_are_source_specific(
+    isolated_share_dir: Path, work_dir: KaosPath
+):
+    shell = await Session.default(work_dir, "shell")
+    print_session = await Session.default(work_dir, "print")
+    wire = await Session.default(work_dir, "wire")
+    acp = await Session.default(work_dir, "acp")
+
+    assert shell.id == "shell-default"
+    assert print_session.id == "print-default"
+    assert wire.id == "wire-default"
+    assert acp.id == "acp-default"
+    assert {shell.id, print_session.id, wire.id, acp.id} == {
+        "shell-default",
+        "print-default",
+        "wire-default",
+        "acp-default",
+    }
+
+
+async def test_open_or_create_preserves_existing_tape(
+    isolated_share_dir: Path, work_dir: KaosPath
+):
+    session = await Session.open_or_create(work_dir, "named")
+    _write_context_message(session.context_file, "persisted user message")
+
+    reopened = await Session.open_or_create(work_dir, "named")
+
+    assert reopened.id == "named"
+    assert reopened.context_file.read_text(encoding="utf-8") == session.context_file.read_text(
+        encoding="utf-8"
+    )
+
+
+async def test_delete_removes_shared_tape_for_reused_session_id(
+    isolated_share_dir: Path,
+    work_dir: KaosPath,
+):
+    session = await Session.default(work_dir, "shell")
+    _write_context_message(session.context_file, "persisted user message")
+
+    await session.delete()
+
+    assert not session.context_file.exists()
+    recreated = await Session.default(work_dir, "shell")
+    assert recreated.context_file.read_text(encoding="utf-8") == ""
+
+
+async def test_bootstrap_only_tape_is_still_empty(
+    isolated_share_dir: Path,
+    work_dir: KaosPath,
+):
+    session = await Session.create(work_dir)
+    _write_tape_entries(
+        session.context_file,
+        [
+            TapeEntry.anchor("session/start", state={"owner": "human"}),
+            TapeEntry.event(
+                "handoff",
+                {
+                    "name": "session/start",
+                    "state": {"owner": "human"},
+                },
+            ),
+        ],
+    )
+
+    assert session.is_empty()
 
 
 async def test_list_ignores_empty_sessions(isolated_share_dir: Path, work_dir: KaosPath):
     empty = await Session.create(work_dir)
+    bootstrap_only = await Session.create(work_dir)
     populated = await Session.create(work_dir)
 
     _write_wire_metadata(empty.dir)
+    _write_tape_entries(
+        bootstrap_only.context_file,
+        [
+            TapeEntry.anchor("session/start", state={"owner": "human"}),
+            TapeEntry.event(
+                "handoff",
+                {
+                    "name": "session/start",
+                    "state": {"owner": "human"},
+                },
+            ),
+        ],
+    )
     _write_context_message(populated.context_file, "persisted user message")
     _write_wire_turn(populated.dir, "populated session")
 
@@ -119,6 +239,7 @@ async def test_list_ignores_empty_sessions(isolated_share_dir: Path, work_dir: K
 
     assert [s.id for s in sessions] == [populated.id]
     assert all(s.id != empty.id for s in sessions)
+    assert all(s.id != bootstrap_only.id for s in sessions)
 
 
 async def test_create_named_session(isolated_share_dir: Path, work_dir: KaosPath):

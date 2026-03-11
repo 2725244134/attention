@@ -20,8 +20,11 @@ Note: `KIMI_SHARE_DIR` only affects the storage location of the runtime data lis
 ├── sessions/             # Session data
 │   └── <work-dir-hash>/
 │       └── <session-id>/
-│           ├── context.jsonl
 │           └── wire.jsonl
+├── tapes/                # Global tape store
+│   └── <workspace-hash>__<session-hash>.jsonl
+├── tape-archives/        # Archives from `/reset --archive`
+│   └── <tape-name>.jsonl.<timestamp>.bak
 ├── user-history/         # Input history
 │   └── <work-dir-hash>.jsonl
 └── logs/                 # Logs
@@ -73,17 +76,40 @@ Files in this directory have permissions set to read/write for the current user 
 
 ## Session data
 
-Session data is grouped by working directory and stored under `~/.kimi/sessions/`. Each working directory corresponds to a subdirectory named with the path's MD5 hash, and each session corresponds to a subdirectory named with the session ID.
+Session storage is now split into two layers:
 
-### `context.jsonl`
-
-Context history file, stores the session's message history in JSON Lines (JSONL) format. Each line is a message (user input, model response, tool calls, etc.).
-
-Kimi Code CLI uses this file to restore session context when using `--continue` or `--session`.
+- `sessions/`: session directories grouped by working directory and session ID, mainly storing `wire.jsonl`
+- `tapes/`: the global append-only tape store, which is now the real source of prompt context
 
 ### `wire.jsonl`
 
-Wire message log file, stores Wire events during the session in JSON Lines (JSONL) format. Used for session replay and extracting session titles.
+`wire.jsonl` still lives under `~/.kimi/sessions/<work-dir-hash>/<session-id>/`. It stores Wire events in JSON Lines (JSONL) format and is mainly used for:
+
+- startup replay
+- deriving session titles
+- replaying recent turns in the Web UI and other frontends
+
+### `tapes/<workspace-hash>__<session-hash>.jsonl`
+
+The active tape file lives under `~/.kimi/tapes/`. Its filename is the stable `tape_name` derived from the workspace path and session ID.
+
+This is now the only persistent source of prompt context. The file records entries such as:
+
+- `message`
+- `tool_call`
+- `tool_result`
+- `anchor`
+- `event`
+
+When Kimi Code CLI resumes a session, it rebuilds prompt context from the active tape instead of relying on the old `context.jsonl`.
+
+### `tape-archives/`
+
+When you run `/reset --archive`, Kimi Code CLI first copies the previous active tape into `~/.kimi/tape-archives/`, then resets the current tape and writes a new bootstrap anchor.
+
+::: warning Note
+The current release no longer uses `context.jsonl` as the primary context storage format and does not preserve the old checkpoint / revert semantics.
+:::
 
 ## Input history
 

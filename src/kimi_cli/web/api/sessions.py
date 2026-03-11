@@ -11,13 +11,14 @@ import shutil
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse, Response
 from kaos.path import KaosPath
+from kosong.message import Message
 from loguru import logger
 from pydantic import BaseModel, Field
 from starlette.websockets import WebSocket, WebSocketDisconnect
@@ -47,6 +48,7 @@ from kimi_cli.web.store.sessions import (
     run_auto_archive,
     save_session_metadata,
 )
+from kimi_cli.utils.slashcmd import parse_slash_command_call
 from kimi_cli.wire.jsonrpc import (
     ErrorCodes,
     JSONRPCErrorObject,
@@ -92,6 +94,13 @@ SENSITIVE_HOME_PATHS = {
     ".kube",
 }
 CHECKPOINT_USER_PATTERN = re.compile(r"^<system>CHECKPOINT \d+</system>$")
+# Slash commands that mutate the active tape. Most behave like synthetic
+# slash-only turns; `/init` appends a user message into the active tape.
+TAPE_MUTATING_SLASH_TURN_KINDS: dict[str, Literal["message", "slash"]] = {
+    "handoff": "slash",
+    "init": "message",
+    "reset": "slash",
+}
 
 
 def sanitize_filename(filename: str) -> str:
@@ -328,13 +337,12 @@ async def create_session(request: CreateSessionRequest | None = None) -> Session
     else:
         work_dir = KaosPath.unsafe_from_local_path(Path.home())
     kimi_cli_session = await KimiCLISession.create(work_dir=work_dir)
-    context_file = kimi_cli_session.dir / "context.jsonl"
     invalidate_sessions_cache()
     invalidate_work_dirs_cache()
     return Session(
         session_id=UUID(kimi_cli_session.id),
         title=kimi_cli_session.title,
-        last_updated=datetime.fromtimestamp(context_file.stat().st_mtime, tz=UTC),
+        last_updated=datetime.fromtimestamp(kimi_cli_session.context_file.stat().st_mtime, tz=UTC),
         is_running=False,
         status=SessionStatus(
             session_id=UUID(kimi_cli_session.id),
@@ -574,9 +582,7 @@ async def delete_session(session_id: UUID, runner: KimiCLIRunner = Depends(get_r
                 wd.last_session_id = None
                 break
         save_metadata(metadata)
-    session_dir = session.kimi_cli_session.dir
-    if session_dir.exists():
-        shutil.rmtree(session_dir)
+    await session.kimi_cli_session.delete()
     invalidate_sessions_cache()
 
 
@@ -739,7 +745,7 @@ def truncate_wire_at_turn(wire_path: Path, turn_index: int) -> list[str]:
 
 
 def _is_checkpoint_user_message(record: dict[str, Any]) -> bool:
-    """Whether a context line is the synthetic user checkpoint marker."""
+    """Whether a user message payload is the synthetic checkpoint marker."""
     if record.get("role") != "user":
         return False
 
@@ -757,23 +763,33 @@ def _is_checkpoint_user_message(record: dict[str, Any]) -> bool:
     return False
 
 
-def truncate_context_at_turn(context_path: Path, turn_index: int) -> list[str]:
-    """Read context.jsonl and return all lines up to and including the given turn.
+def _is_real_user_tape_message(payload: dict[str, Any]) -> bool:
+    return payload.get("role") == "user" and not _is_checkpoint_user_message(payload)
 
-    Turn detection is based on real user messages, excluding synthetic checkpoint
-    user entries like ``<system>CHECKPOINT N</system>``.
 
-    Unlike wire truncation, this is best-effort: if context has fewer user turns
-    than ``turn_index`` (e.g. slash-command turns that did not mutate context),
-    return all available context lines instead of failing.
-    """
-    if not context_path.exists():
-        return []
+def _turn_kind_from_user_input(user_input: Any) -> Literal["message", "slash"] | None:
+    try:
+        text = Message(role="user", content=user_input).extract_text(" ").strip()
+    except Exception:
+        return None
 
-    lines: list[str] = []
-    current_turn = -1  # Will become 0 on first real user message
+    command_call = parse_slash_command_call(text)
+    if command_call is None:
+        return "message"
+    return TAPE_MUTATING_SLASH_TURN_KINDS.get(command_call.name)
 
-    with open(context_path, encoding="utf-8") as f:
+
+def _tape_turn_kinds_from_wire(
+    wire_path: Path | None,
+    turn_index: int,
+) -> list[Literal["message", "slash"]]:
+    if wire_path is None or not wire_path.exists():
+        return ["message"] * (turn_index + 1)
+
+    kinds: list[Literal["message", "slash"]] = []
+    current_turn = -1
+
+    with open(wire_path, encoding="utf-8") as f:
         for line in f:
             stripped = line.strip()
             if not stripped:
@@ -784,13 +800,142 @@ def truncate_context_at_turn(context_path: Path, turn_index: int) -> list[str]:
             except json.JSONDecodeError:
                 continue
 
-            if record.get("role") == "user" and not _is_checkpoint_user_message(record):
-                current_turn += 1
-                if current_turn > turn_index:
+            message = record.get("message")
+            if not isinstance(message, dict):
+                continue
+
+            if message.get("type") != "TurnBegin":
+                continue
+
+            current_turn += 1
+            if current_turn > turn_index:
+                break
+
+            payload = message.get("payload")
+            user_input = payload.get("user_input") if isinstance(payload, dict) else None
+            turn_kind = _turn_kind_from_user_input(user_input)
+            if turn_kind is not None:
+                kinds.append(turn_kind)
+
+    return kinds
+
+
+def _is_tape_event(record: dict[str, Any], name: str) -> bool:
+    payload = record.get("payload")
+    return record.get("kind") == "event" and isinstance(payload, dict) and payload.get("name") == name
+
+
+def _is_real_user_tape_record(record: dict[str, Any]) -> bool:
+    payload = record.get("payload")
+    return (
+        record.get("kind") == "message"
+        and isinstance(payload, dict)
+        and _is_real_user_tape_message(payload)
+    )
+
+
+def _is_bootstrap_tape_record(record: dict[str, Any]) -> bool:
+    payload = record.get("payload")
+    if not isinstance(payload, dict):
+        return False
+    if record.get("kind") == "anchor":
+        return payload == {
+            "name": "session/start",
+            "state": {"owner": "human"},
+        }
+    if record.get("kind") == "event":
+        return payload == {
+            "name": "handoff",
+            "data": {
+                "name": "session/start",
+                "state": {"owner": "human"},
+            },
+        }
+    return False
+
+
+def truncate_tape_at_turn(
+    tape_path: Path,
+    turn_index: int,
+    *,
+    wire_path: Path | None = None,
+) -> list[str]:
+    """Read the active tape file and return lines up to and including the given turn.
+
+    Turn detection follows wire `TurnBegin` ordering when `wire_path` is
+    available, but only counts turns that actually mutate the active tape.
+    This keeps slash-command turns like `/handoff` and `/reset` aligned with
+    the truncated wire history without inventing turns for read-only commands.
+
+    Without `wire_path`, the function falls back to message-turn boundaries.
+    """
+    if not tape_path.exists():
+        return []
+
+    turn_kinds = _tape_turn_kinds_from_wire(wire_path, turn_index)
+    lines: list[str] = []
+    current_turn = -1
+    turn_open = False
+    active_turn_kind: Literal["message", "slash"] | None = None
+    turn_entry_count = 0
+
+    with open(tape_path, encoding="utf-8") as f:
+        for line in f:
+            stripped = line.strip()
+            if not stripped:
+                continue
+
+            try:
+                record: dict[str, Any] = json.loads(stripped)
+            except json.JSONDecodeError:
+                continue
+
+            if (
+                turn_open
+                and active_turn_kind == "message"
+                and turn_entry_count > 0
+                and _is_real_user_tape_record(record)
+            ):
+                turn_open = False
+                active_turn_kind = None
+                turn_entry_count = 0
+
+            next_turn_kind = turn_kinds[current_turn + 1] if current_turn + 1 < len(turn_kinds) else None
+            if not turn_open and next_turn_kind is None:
+                if current_turn >= 0 or not _is_bootstrap_tape_record(record):
                     break
+
+            if not turn_open and next_turn_kind == "message" and _is_real_user_tape_record(record):
+                current_turn += 1
+                turn_open = True
+                active_turn_kind = "message"
+                turn_entry_count = 0
+            elif (
+                not turn_open
+                and next_turn_kind == "slash"
+                and not _is_real_user_tape_record(record)
+            ):
+                current_turn += 1
+                turn_open = True
+                active_turn_kind = "slash"
+                turn_entry_count = 0
 
             if current_turn <= turn_index:
                 lines.append(stripped)
+
+            if not turn_open:
+                continue
+
+            turn_entry_count += 1
+
+            if active_turn_kind == "message" and _is_tape_event(record, "run"):
+                turn_open = False
+                active_turn_kind = None
+                turn_entry_count = 0
+            elif active_turn_kind == "slash" and record.get("kind") == "event":
+                turn_open = False
+                active_turn_kind = None
+                turn_entry_count = 0
 
     return lines
 
@@ -808,11 +953,15 @@ async def fork_session(
     source_session = get_editable_session(session_id, runner)
     source_dir = source_session.kimi_cli_session.dir
     wire_path = source_dir / "wire.jsonl"
-    context_path = source_dir / "context.jsonl"
+    tape_path = source_session.kimi_cli_session.context_file
 
     try:
         truncated_wire_lines = truncate_wire_at_turn(wire_path, request.turn_index)
-        truncated_context_lines = truncate_context_at_turn(context_path, request.turn_index)
+        truncated_tape_lines = truncate_tape_at_turn(
+            tape_path,
+            request.turn_index,
+            wire_path=wire_path,
+        )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -830,8 +979,8 @@ async def fork_session(
     # Copy only the video files that are actually referenced in the truncated
     # wire history.  Videos are referenced by path (<video path="...">) and
     # served via the uploads endpoint, so the physical file must exist.
-    # Images and text docs are already embedded (base64 / inline) in
-    # context.jsonl and don't need the physical file.
+    # Images and text docs are already embedded (base64 / inline) in the tape
+    # payload and don't need the physical file.
     source_uploads = source_dir / "uploads"
     if source_uploads.is_dir():
         # Collect video filenames referenced in the truncated wire.
@@ -866,10 +1015,10 @@ async def fork_session(
         for line in truncated_wire_lines:
             f.write(line + "\n")
 
-    # Write truncated context.jsonl (overwrites the empty file from create())
-    new_context_path = new_session_dir / "context.jsonl"
-    with open(new_context_path, "w", encoding="utf-8") as f:
-        for line in truncated_context_lines:
+    # Write the truncated tape file over the empty tape created by Session.create().
+    new_tape_path = new_session.context_file
+    with open(new_tape_path, "w", encoding="utf-8") as f:
+        for line in truncated_tape_lines:
             f.write(line + "\n")
 
     # Build fresh metadata — not inherited from source — so future
@@ -888,11 +1037,10 @@ async def fork_session(
     invalidate_sessions_cache()
     invalidate_work_dirs_cache()
 
-    context_file = new_session_dir / "context.jsonl"
     return Session(
         session_id=UUID(new_session.id),
         title=new_metadata.title,
-        last_updated=datetime.fromtimestamp(context_file.stat().st_mtime, tz=UTC),
+        last_updated=datetime.fromtimestamp(new_tape_path.stat().st_mtime, tz=UTC),
         is_running=False,
         status=SessionStatus(
             session_id=UUID(new_session.id),
