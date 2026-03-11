@@ -1,5 +1,0 @@
-{
-  "setup_script": "make prepare",
-  "verification_script": "uv run pytest tests -x -q",
-  "copy_files": ["test_config.toml"]
-}

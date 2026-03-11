@@ -6,14 +6,14 @@ help: ## Show available make targets.
 	@awk 'BEGIN { FS = ":.*## " } /^[A-Za-z0-9_.-]+:.*## / { printf "  %-20s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 .PHONY: install-prek
-install-prek: ## Install prek and repo git hooks.
+install-prek: ## Install prek and repo hooks for the colocated jj/git workspace.
 	@echo "==> Installing prek"
 	@uv tool install prek
-	@echo "==> Installing git hooks with prek"
+	@echo "==> Installing repo hooks with prek"
 	@uv tool run prek install
 
 .PHONY: prepare
-prepare: download-deps install-prek ## Sync dependencies for all workspace packages and install prek hooks.
+prepare: download-deps install-prek ## Sync dependencies for all workspace packages and install repo hooks.
 	@echo "==> Syncing dependencies for all workspace packages"
 	@uv sync --frozen --all-extras --all-packages
 

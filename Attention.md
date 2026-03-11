@@ -2,7 +2,7 @@
 
 ## Quick commands (use uv)
 
-- `make prepare` (sync deps for all workspace packages and install git hooks)
+- `make prepare` (sync deps for all workspace packages and install repo hooks)
 - `make format`
 - `make check`
 - `make test`
@@ -101,7 +101,21 @@ shell UI, ACP server mode for IDE integrations, and MCP tool loading.
 - CLI entry points: `kimi` / `kimi-cli` -> `src/kimi_cli/cli.py`.
 - User config: `~/.kimi/config.toml`; logs, sessions, and MCP config live in `~/.kimi/`.
 
-## Git commit messages
+## 版本控制
+
+当前仓库的主工作流使用 **Jujutsu**（`jj`），仓库形态为 colocated `jj` + `git`：
+
+- 查看状态：`jj st`
+- 查看历史：`jj log`
+- 基于 `main` 创建新变更：`jj new main -m "<description>"`
+- 更新当前变更描述：`jj describe -m "<description>"`
+- 固化当前变更并创建新的工作副本变更：`jj commit -m "<description>"`
+- 推送评审变更到 GitHub：`jj git push --change @`
+- 同步主线：`jj git fetch --remote origin`
+
+Git 仍作为底层兼容后端存在，用于与 GitHub、CI 以及 tag 发布流程对接。
+
+## 变更描述
 
 Conventional Commits format:
 
@@ -111,6 +125,8 @@ Conventional Commits format:
 
 Allowed types:
 `feat`, `fix`, `test`, `refactor`, `chore`, `style`, `docs`, `perf`, `build`, `ci`, `revert`.
+
+使用 `jj` 时，当前 change description 和最终提交描述都应遵循该格式。
 
 ## Versioning
 
@@ -128,14 +144,23 @@ and skill workflows.
 
 ## Release workflow
 
-1. Ensure `main` is up to date (pull latest).
-2. Create a release branch, e.g. `bump-0.68` or `bump-pykaos-0.5.3`.
-3. Update `CHANGELOG.md`: rename `[Unreleased]` to `[0.68] - YYYY-MM-DD`.
-4. Update `pyproject.toml` version.
-5. Run `uv sync` to align `uv.lock`.
-6. Commit the branch and open a PR.
-7. Merge the PR, then switch back to `main` and pull latest.
-8. Tag and push:
-   - `git tag 0.68` or `git tag pykaos-0.5.3`
-   - `git push --tags`
-9. GitHub Actions handles the release after tags are pushed.
+1. 先同步 `main`：
+   - `jj git fetch --remote origin`
+   - `jj new main`
+2. 创建一个独立的 release change，例如：`jj new main -m "chore(release): bump 0.68"`。
+3. 更新 `CHANGELOG.md`：将 `[Unreleased]` 改为 `[0.68] - YYYY-MM-DD`。
+4. 更新 `pyproject.toml` 版本号。
+5. 运行 `uv sync` 同步 `uv.lock`。
+6. 如果希望固定评审引用名，可创建 bookmark，例如：`jj bookmark create bump-0.68 -r @`。
+7. 推送 release 评审变更：
+   - 推荐：`jj git push --bookmark bump-0.68`
+   - 兜底：`jj git push --change @`
+8. 合并 PR 后，再次同步主线：
+   - `jj git fetch --remote origin`
+   - `jj new main`
+9. 为已合并的发布设置 tag：
+   - `jj tag set 0.68 -r main`
+   - 或 `jj tag set pykaos-0.5.3 -r main`
+10. 通过底层 Git 远端推送 tags：
+    - `git push --tags`
+11. GitHub Actions 会在 tags 推送后处理后续发布。

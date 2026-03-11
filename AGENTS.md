@@ -11,6 +11,7 @@
 ### 主开发仓
 
 - 根目录 `.` 就是主开发仓（fork）
+- 版本控制主工作流使用 `jj`（Jujutsu），当前仓库是 colocated `jj` + `git`；Git 仍作为远端与 GitHub/CI 兼容后端
 - `origin`: `https://github.com/2725244134/attention.git`
 - `upstream`: `https://github.com/MoonshotAI/kimi-cli`
 
