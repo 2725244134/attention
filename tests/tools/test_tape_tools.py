@@ -43,10 +43,12 @@ async def test_tape_tools_use_bound_active_tape(tmp_path: Path) -> None:
     await context.append_message(Message(role="user", content=[TextPart(text="alpha query")]))
 
     dmail = DMail(
+        session_id="session-1",
         tape_name=context.tape_name,
         tape_service=context.tape_service,
         tape_context=context.tape_context,
         run_id="run-1",
+        state={"session_id": "session-1"},
     )
 
     with denwa_renji.connect(dmail):

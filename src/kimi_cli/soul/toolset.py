@@ -29,6 +29,7 @@ from kosong.utils.typing import JsonType
 from loguru import logger
 
 from kimi_cli.exception import InvalidToolError, MCPRuntimeError
+from kimi_cli.soul.denwarenji import denwa_renji
 from kimi_cli.tools import SkipThisTool
 from kimi_cli.tools.utils import ToolRejectedError
 from kimi_cli.wire.types import (
@@ -92,11 +93,21 @@ class KimiToolset:
 
     @property
     def tools(self) -> list[Tool]:
-        return [tool.base for tool in self._tool_dict.values()]
+        allowed = self._allowed_tool_names()
+        if allowed is None:
+            return [tool.base for tool in self._tool_dict.values()]
+        return [tool.base for name, tool in self._tool_dict.items() if name in allowed]
 
     def handle(self, tool_call: ToolCall) -> HandleResult:
         token = current_tool_call.set(tool_call)
         try:
+            allowed = self._allowed_tool_names()
+            if allowed is not None and tool_call.function.name not in allowed:
+                return ToolResult(
+                    tool_call_id=tool_call.id,
+                    return_value=ToolNotFoundError(tool_call.function.name),
+                )
+
             if tool_call.function.name not in self._tool_dict:
                 return ToolResult(
                     tool_call_id=tool_call.id,
@@ -122,6 +133,16 @@ class KimiToolset:
             return asyncio.create_task(_call())
         finally:
             current_tool_call.reset(token)
+
+    @staticmethod
+    def _allowed_tool_names() -> set[str] | None:
+        dmail = denwa_renji.current_dmail()
+        if dmail is None:
+            return None
+        allowed = dmail.state.get("allowed_tools")
+        if not isinstance(allowed, list):
+            return None
+        return {str(name) for name in allowed}
 
     def register_external_tool(
         self,

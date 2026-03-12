@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from kaos.path import KaosPath
@@ -64,6 +65,39 @@ def test_flow_skill_registers_skill_and_flow_commands(runtime: Runtime, tmp_path
     assert "flow:flow-skill" in command_names
 
 
+def test_allowed_skill_filtering_hides_unlisted_commands(runtime: Runtime, tmp_path: Path) -> None:
+    allowed_dir = tmp_path / "allowed-skill"
+    allowed_dir.mkdir()
+    blocked_dir = tmp_path / "blocked-skill"
+    blocked_dir.mkdir()
+
+    runtime.skills = {
+        "allowed-skill": Skill(
+            name="allowed-skill",
+            description="Allowed",
+            type="standard",
+            dir=KaosPath.unsafe_from_local_path(allowed_dir),
+        ),
+        "blocked-skill": Skill(
+            name="blocked-skill",
+            description="Blocked",
+            type="standard",
+            dir=KaosPath.unsafe_from_local_path(blocked_dir),
+        ),
+    }
+
+    soul, _ = _make_soul(runtime, tmp_path)
+    filtered = KimiSoul(
+        soul.agent,
+        context=soul.context,
+        runtime_state={"allowed_skills": ["allowed-skill"]},
+    )
+
+    command_names = {cmd.name for cmd in filtered.available_slash_commands}
+    assert "skill:allowed-skill" in command_names
+    assert "skill:blocked-skill" not in command_names
+
+
 def test_removed_compaction_commands_do_not_register(runtime: Runtime, tmp_path: Path) -> None:
     soul, _ = _make_soul(runtime, tmp_path)
     command_names = set(soul._slash_command_map)
@@ -125,3 +159,28 @@ async def test_reset_slash_command_resets_active_tape(
     assert info.anchors == 1
     assert search_results == []
     assert any("Active tape has been reset. ok" in text for text in texts)
+
+
+async def test_init_slash_reuses_shared_tape_service_with_temp_session(
+    runtime: Runtime,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    soul, context = _make_soul(runtime, tmp_path)
+
+    async def _fake_run(self: KimiSoul, user_input):
+        del self, user_input
+
+    monkeypatch.setattr("kimi_cli.soul.kimisoul.KimiSoul.run", _fake_run)
+    monkeypatch.setattr(
+        "kimi_cli.soul.slash.load_agents_md",
+        lambda work_dir: asyncio.sleep(0, result="Generated agents content"),
+    )
+
+    await context.restore()
+    commands = {cmd.name: cmd for cmd in soul.available_slash_commands}
+    await commands["init"].func(soul, "")
+
+    tape_files = sorted((tmp_path / "tapes").glob("*.jsonl"))
+    assert [file.name for file in tape_files] == [f"{context.tape_name}.jsonl"]
+    assert any("Generated agents content" in message.extract_text("\n") for message in context.history)

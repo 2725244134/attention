@@ -16,6 +16,9 @@ kimi
 
 If you start in print mode or Wire mode, the CLI still reuses that entrypoint's own stable default session instead of silently creating a temporary session.
 
+Helper runs such as `/init` reuse the same tape runtime as well, but they explicitly
+run under `temp/...` sessions so they do not pollute the current active session.
+
 **Create a fresh session explicitly**
 
 If you want to keep the current session and start a new `tape`, use `--new-session`:

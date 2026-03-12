@@ -1,6 +1,6 @@
-# Agents and Subagents
+# Agents and Task Runs
 
-An agent defines the AI's behavior, including system prompts, available tools, and subagents. You can use built-in agents or create custom agents.
+An agent defines the AI's behavior, including system prompts and available tools. You can use built-in agents or create custom agents. The current model no longer supports declaring fixed or dynamic subagent types in agent files. Instead, the `Task` tool reruns the current agent on another session.
 
 ## Built-in agents
 
@@ -14,7 +14,9 @@ kimi --agent okabe
 
 The default agent, suitable for general use. Enabled tools:
 
-`Task`, `SetTodoList`, `Shell`, `ReadFile`, `ReadMediaFile`, `Glob`, `Grep`, `WriteFile`, `StrReplaceFile`, `SearchWeb`, `FetchURL`, `tape.info`, `tape.search`, `tape.handoff`, `tape.reset`
+`Task`, `SetTodoList`, `Shell`, `ReadFile`, `ReadMediaFile`, `Glob`, `Grep`, `WriteFile`, `StrReplaceFile`, `SearchWeb`, `FetchURL`, `tape_info`, `tape_search`, `tape_handoff`, `tape_reset`
+
+Note: the names above are agent tool names. CLI slash commands remain `/tape:info`, `/tape:anchors`, `/tape:search`, and related `/tape:*` forms.
 
 ### `okabe`
 
@@ -67,8 +69,6 @@ agent:
 | `system_prompt_args` | Custom arguments passed to system prompt, merged when inheriting | No |
 | `tools` | Tool list, format is `module:ClassName` | Yes (optional when inheriting) |
 | `exclude_tools` | Tools to exclude | No |
-| `subagents` | Subagent definitions | No |
-
 ## System prompt built-in parameters
 
 The system prompt file is a Markdown template that can use `${VAR}` syntax to reference variables. Built-in variables include:
@@ -103,54 +103,33 @@ Working directory: ${KIMI_WORK_DIR}
 ${MY_VAR}
 ```
 
-## Defining subagents in agent files
+## How `Task` runs
 
-Subagents can handle specific types of tasks. After defining subagents in an agent file, the main agent can launch them via the `Task` tool:
+`Task` keeps the public Kimi tool name, but its runtime semantics now match Bub's
+`subagent`:
 
-```yaml
-version: 1
-agent:
-  extend: default
-  subagents:
-    coder:
-      path: ./coder-sub.yaml
-      description: "Handle coding tasks"
-    reviewer:
-      path: ./reviewer-sub.yaml
-      description: "Code review expert"
-```
+- It does not select another fixed or dynamic subagent type from the agent file.
+- It reads the current running agent and reruns that same agent on a new or inherited session.
+- Per-run behavior is controlled entirely by invocation-time parameters.
 
-Subagent files are also standard agent format, typically inheriting from the main agent and excluding certain tools:
+The session semantics are:
 
-```yaml
-# coder-sub.yaml
-version: 1
-agent:
-  extend: ./agent.yaml  # Inherit from main agent
-  system_prompt_args:
-    ROLE_ADDITIONAL: |
-      You are now running as a subagent...
-  exclude_tools:
-    - "kimi_cli.tools.multiagent:Task"  # Exclude Task tool to avoid nesting
-```
+- `session="temp"` (default): run in an isolated disposable session/tape without merge-back.
+- `session="inherit"`: reuse the current active session and run inside a fork scope of the
+  same tape, merging new entries back on completion.
+- `session="<custom>"`: use the provided stable session ID and its dedicated persistent tape.
 
-## How subagents run
+`Task` also accepts these runtime controls:
 
-Subagents launched via the `Task` tool run in an isolated context and return results to the main agent when complete. Advantages of this approach:
+- `model`: optional model override for this run only
+- `allowed_tools`: optional tool allowlist for this run only
+- `allowed_skills`: optional skill allowlist for this run only
 
-- Isolated context, avoiding pollution of main agent's conversation history
-- Multiple independent tasks can be processed in parallel
-- Subagents can have targeted system prompts
+This model keeps the system simpler:
 
-## Dynamic subagent creation
-
-`CreateSubagent` is an advanced tool that allows AI to dynamically define new subagent types at runtime (not enabled by default). To use it, add to your agent file:
-
-```yaml
-agent:
-  tools:
-    - "kimi_cli.tools.multiagent:CreateSubagent"
-```
+- No separate subagent type hierarchy to maintain
+- Subagent isolation uses the same tape, session, and fork runtime as the main flow
+- One-off behavior is controlled by parameters instead of extra long-lived config
 
 ## Built-in tools list
 
@@ -159,13 +138,15 @@ The following are all built-in tools in Kimi Code CLI.
 ### `Task`
 
 - **Path**: `kimi_cli.tools.multiagent:Task`
-- **Description**: Dispatch a subagent to execute a task. Subagents cannot access the main agent's context; all necessary information must be provided in the prompt.
+- **Description**: Spawn a subagent run to perform a specific task. The tool keeps the public Kimi name `Task`, but its runtime behavior follows Bub's `subagent` model: it reruns the current agent in a new or inherited session instead of selecting a separate predefined subagent type.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `description` | string | Short task description (3-5 words) |
-| `subagent_name` | string | Subagent name |
 | `prompt` | string | Detailed task description |
+| `session` | string | Session strategy: `temp`, `inherit`, or a custom session ID |
+| `model` | string | Optional model override for this run |
+| `allowed_tools` | array | Optional tool allowlist for this run |
+| `allowed_skills` | array | Optional skill allowlist for this run |
 
 ### `SetTodoList`
 
@@ -292,14 +273,14 @@ The following are all built-in tools in Kimi Code CLI.
 |-----------|------|-------------|
 | `thought` | string | Thinking content |
 
-### `tape.info`
+### `tape_info`
 
 - **Path**: `kimi_cli.tools.tape:TapeInfo`
 - **Description**: Inspect the active tape summary
 
 No parameters.
 
-### `tape.search`
+### `tape_search`
 
 - **Path**: `kimi_cli.tools.tape:TapeSearch`
 - **Description**: Search entries in the active tape
@@ -312,7 +293,7 @@ No parameters.
 | `start` | string/null | Optional inclusive start timestamp (ISO-8601) |
 | `end` | string/null | Optional inclusive end timestamp (ISO-8601) |
 
-### `tape.handoff`
+### `tape_handoff`
 
 - **Path**: `kimi_cli.tools.tape:TapeHandoff`
 - **Description**: Append a new handoff anchor to the active tape
@@ -323,7 +304,7 @@ No parameters.
 | `summary` | string/null | Optional summary stored at `state.summary` |
 | `state` | object/null | Optional anchor metadata map |
 
-### `tape.reset`
+### `tape_reset`
 
 - **Path**: `kimi_cli.tools.tape:TapeReset`
 - **Description**: Reset the active tape and create a fresh bootstrap anchor
@@ -331,16 +312,6 @@ No parameters.
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `archive` | bool | Whether to archive the current tape before reset, default `false` |
-
-### `CreateSubagent`
-
-- **Path**: `kimi_cli.tools.multiagent:CreateSubagent`
-- **Description**: Dynamically create subagents
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `name` | string | Unique name for the subagent, used to reference in `Task` tool |
-| `system_prompt` | string | System prompt defining agent's role, capabilities, and boundaries |
 
 ## Tool security boundaries
 

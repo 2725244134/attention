@@ -1,19 +1,18 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, override
+from typing import override
 
 from kosong.tooling import CallableTool2, ToolError, ToolOk, ToolReturnValue
 from pydantic import BaseModel, Field
 
-from kimi_cli.soul.denwarenji import denwa_renji
+from kimi_cli.soul.denwarenji import DMail, denwa_renji
 from kimi_cli.tape.render import render_tape_info, render_tape_search
 from kimi_cli.tools.utils import load_desc
 
 
-def _require_dmail() -> tuple[str, Any]:
-    dmail = denwa_renji.require_dmail()
-    return dmail.tape_name, dmail.tape_service
+def _require_dmail() -> DMail:
+    return denwa_renji.require_dmail()
 
 
 class TapeInfoParams(BaseModel):
@@ -65,7 +64,7 @@ class TapeHandoffParams(BaseModel):
 
 
 class TapeInfo(CallableTool2[TapeInfoParams]):
-    name = "tape.info"
+    name = "tape_info"
     description = load_desc(Path(__file__).parent / "info.md")
     params = TapeInfoParams
 
@@ -73,8 +72,8 @@ class TapeInfo(CallableTool2[TapeInfoParams]):
     async def __call__(self, params: TapeInfoParams) -> ToolReturnValue:
         del params
         try:
-            tape_name, tape_service = _require_dmail()
-            info = await tape_service.info(tape_name)
+            dmail = _require_dmail()
+            info = await dmail.tape_service.info(dmail.tape_name)
         except RuntimeError as exc:
             return ToolError(message=str(exc), brief="No active tape")
 
@@ -83,20 +82,22 @@ class TapeInfo(CallableTool2[TapeInfoParams]):
 
 
 class TapeSearch(CallableTool2[TapeSearchParams]):
-    name = "tape.search"
+    name = "tape_search"
     description = load_desc(Path(__file__).parent / "search.md")
     params = TapeSearchParams
 
     @override
     async def __call__(self, params: TapeSearchParams) -> ToolReturnValue:
         try:
-            tape_name, tape_service = _require_dmail()
-            query = tape_service.query_tape(tape_name).query(params.query).limit(params.limit)
+            dmail = _require_dmail()
+            query = dmail.tape_service.query_tape(dmail.tape_name).query(params.query).limit(
+                params.limit
+            )
             if params.kinds:
                 query = query.kinds(*params.kinds)
             if params.start or params.end:
                 query = query.between_dates(params.start or "", params.end or "")
-            entries = await tape_service.search(query)
+            entries = await dmail.tape_service.search(query)
         except RuntimeError as exc:
             return ToolError(message=str(exc), brief="No active tape")
 
@@ -107,34 +108,34 @@ class TapeSearch(CallableTool2[TapeSearchParams]):
 
 
 class TapeReset(CallableTool2[TapeResetParams]):
-    name = "tape.reset"
+    name = "tape_reset"
     description = load_desc(Path(__file__).parent / "reset.md")
     params = TapeResetParams
 
     @override
     async def __call__(self, params: TapeResetParams) -> ToolReturnValue:
         try:
-            tape_name, tape_service = _require_dmail()
-            result = await tape_service.reset(tape_name, archive=params.archive)
+            dmail = _require_dmail()
+            result = await dmail.tape_service.reset(dmail.tape_name, archive=params.archive)
         except RuntimeError as exc:
             return ToolError(message=str(exc), brief="No active tape")
         return ToolOk(output=result, message="Reset the active tape.")
 
 
 class TapeHandoff(CallableTool2[TapeHandoffParams]):
-    name = "tape.handoff"
+    name = "tape_handoff"
     description = load_desc(Path(__file__).parent / "handoff.md")
     params = TapeHandoffParams
 
     @override
     async def __call__(self, params: TapeHandoffParams) -> ToolReturnValue:
         try:
-            tape_name, tape_service = _require_dmail()
+            dmail = _require_dmail()
             state = dict(params.state) if params.state is not None else None
             if params.summary is not None:
                 state = state or {}
                 state["summary"] = params.summary
-            await tape_service.handoff(tape_name, name=params.name, state=state)
+            await dmail.tape_service.handoff(dmail.tape_name, name=params.name, state=state)
         except RuntimeError as exc:
             return ToolError(message=str(exc), brief="No active tape")
 

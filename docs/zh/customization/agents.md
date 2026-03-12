@@ -1,6 +1,6 @@
-# Agent 与子 Agent
+# Agent 与 Task 运行
 
-Agent 定义了 AI 的行为方式，包括系统提示词、可用工具和子 Agent。你可以使用内置 Agent，也可以创建自定义 Agent。
+Agent 定义了 AI 的行为方式，包括系统提示词和可用工具。你可以使用内置 Agent，也可以创建自定义 Agent。当前版本不再支持在 Agent 文件中声明固定/动态子 Agent 类型；`Task` 工具会直接把“当前 Agent”在另一条会话上再次运行。
 
 ## 内置 Agent
 
@@ -14,7 +14,9 @@ kimi --agent okabe
 
 默认 Agent，适合通常情况使用。启用的工具：
 
-`Task`、`SetTodoList`、`Shell`、`ReadFile`、`ReadMediaFile`、`Glob`、`Grep`、`WriteFile`、`StrReplaceFile`、`SearchWeb`、`FetchURL`、`tape.info`、`tape.search`、`tape.handoff`、`tape.reset`
+`Task`、`SetTodoList`、`Shell`、`ReadFile`、`ReadMediaFile`、`Glob`、`Grep`、`WriteFile`、`StrReplaceFile`、`SearchWeb`、`FetchURL`、`tape_info`、`tape_search`、`tape_handoff`、`tape_reset`
+
+注意：以上是 agent tool 名称。CLI slash 命令仍然保持 `/tape:info`、`/tape:anchors`、`/tape:search` 等命名，不受这次改动影响。
 
 ### `okabe`
 
@@ -67,8 +69,6 @@ agent:
 | `system_prompt_args` | 传递给系统提示词的自定义参数，继承时会合并 | 否 |
 | `tools` | 工具列表，格式为 `模块:类名` | 是（继承时可省略） |
 | `exclude_tools` | 要排除的工具 | 否 |
-| `subagents` | 子 Agent 定义 | 否 |
-
 ## 系统提示词内置参数
 
 系统提示词文件是一个 Markdown 模板，可以使用 `${VAR}` 语法引用变量。内置变量包括：
@@ -103,54 +103,31 @@ Working directory: ${KIMI_WORK_DIR}
 ${MY_VAR}
 ```
 
-## 在 Agent 文件中定义子 Agent
+## `Task` 的运行方式
 
-子 Agent 可以处理特定类型的任务。在 Agent 文件中定义子 Agent 后，主 Agent 可以通过 `Task` 工具启动它们：
+`Task` 保留了 Kimi 的公共工具名，但运行时语义已经对齐 Bub 的 `subagent`：
 
-```yaml
-version: 1
-agent:
-  extend: default
-  subagents:
-    coder:
-      path: ./coder-sub.yaml
-      description: "处理编码任务"
-    reviewer:
-      path: ./reviewer-sub.yaml
-      description: "代码审查专家"
-```
+- 它不会从 Agent 文件中选择另一个固定/动态子 Agent 类型
+- 它会读取当前运行中的 Agent，并在新的或继承的会话上再次运行这个 Agent
+- 运行差异完全由本次调用参数决定
 
-子 Agent 文件也是标准的 Agent 格式，通常会继承主 Agent 并排除某些工具：
+`Task` 的会话语义如下：
 
-```yaml
-# coder-sub.yaml
-version: 1
-agent:
-  extend: ./agent.yaml  # 继承主 Agent
-  system_prompt_args:
-    ROLE_ADDITIONAL: |
-      你现在作为子 Agent 运行...
-  exclude_tools:
-    - "kimi_cli.tools.multiagent:Task"  # 排除 Task 工具，避免嵌套
-```
+- `session="temp"`（默认）：在隔离的临时会话 / tape 中运行，结束后不 merge back。
+- `session="inherit"`：复用当前活动会话，在同一条 tape 的 fork scope 中运行，结束后 merge back。
+- `session="<custom>"`：使用指定的稳定会话 ID，对应独立持久的 tape。
 
-## 子 Agent 的运行方式
+`Task` 还支持以下运行时约束：
 
-通过 `Task` 工具启动的子 Agent 会在独立的上下文中运行，完成后将结果返回给主 Agent。这种方式的优势：
+- `model`：仅作用于本次子运行的模型覆写
+- `allowed_tools`：仅作用于本次子运行的工具白名单
+- `allowed_skills`：仅作用于本次子运行的 Skill 白名单
 
-- 隔离上下文，避免污染主 Agent 的对话历史
-- 可以并行处理多个独立任务
-- 子 Agent 可以有针对性的系统提示词
+这种模型的好处是：
 
-## 动态创建子 Agent
-
-`CreateSubagent` 是一个高级工具，允许 AI 在运行时动态定义新的子 Agent 类型（默认未启用）。如需使用，在 Agent 文件中添加：
-
-```yaml
-agent:
-  tools:
-    - "kimi_cli.tools.multiagent:CreateSubagent"
-```
+- 不需要维护额外的子 Agent 类型层级
+- 子运行的隔离方式与主会话共享同一套 tape / fork / session 机制
+- 更容易通过参数控制单次运行，而不是维护长期配置分支
 
 ## 内置工具列表
 
@@ -159,13 +136,15 @@ agent:
 ### `Task`
 
 - **路径**：`kimi_cli.tools.multiagent:Task`
-- **描述**：调度子 Agent 执行任务。子 Agent 无法访问主 Agent 的上下文，需在 prompt 中提供所有必要信息。
+- **描述**：发起一次子运行来执行特定任务。工具会保留 Kimi 的公共名称 `Task`，但运行时行为对齐 Bub 的 `subagent`：它会把当前 Agent 在新的或继承的会话上再次运行，而不是选择另一个预定义子 Agent 类型。
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
-| `description` | string | 任务简短描述（3-5 词） |
-| `subagent_name` | string | 子 Agent 名称 |
 | `prompt` | string | 任务详细描述 |
+| `session` | string | 会话策略：`temp`、`inherit` 或自定义会话 ID |
+| `model` | string | 可选的模型名覆写，仅作用于本次子运行 |
+| `allowed_tools` | array | 可选工具白名单，仅作用于本次子运行 |
+| `allowed_skills` | array | 可选 Skill 白名单，仅作用于本次子运行 |
 
 ### `SetTodoList`
 
@@ -292,14 +271,14 @@ agent:
 |------|------|------|
 | `thought` | string | 思考内容 |
 
-### `tape.info`
+### `tape_info`
 
 - **路径**：`kimi_cli.tools.tape:TapeInfo`
 - **描述**：查看当前活动 `tape` 的摘要信息
 
 无参数。
 
-### `tape.search`
+### `tape_search`
 
 - **路径**：`kimi_cli.tools.tape:TapeSearch`
 - **描述**：查询当前活动 `tape` 中的条目
@@ -312,7 +291,7 @@ agent:
 | `start` | string/null | 可选的起始时间（ISO-8601） |
 | `end` | string/null | 可选的结束时间（ISO-8601） |
 
-### `tape.handoff`
+### `tape_handoff`
 
 - **路径**：`kimi_cli.tools.tape:TapeHandoff`
 - **描述**：为当前活动 `tape` 追加新的 handoff anchor
@@ -323,7 +302,7 @@ agent:
 | `summary` | string/null | 可选摘要，会写入 `state.summary` |
 | `state` | object/null | 可选的 anchor 元数据字典 |
 
-### `tape.reset`
+### `tape_reset`
 
 - **路径**：`kimi_cli.tools.tape:TapeReset`
 - **描述**：重置当前活动 `tape`，并立即建立新的 bootstrap anchor
@@ -331,16 +310,6 @@ agent:
 | 参数 | 类型 | 说明 |
 |------|------|------|
 | `archive` | bool | 是否在重置前归档当前 `tape`，默认 `false` |
-
-### `CreateSubagent`
-
-- **路径**：`kimi_cli.tools.multiagent:CreateSubagent`
-- **描述**：动态创建子 Agent
-
-| 参数 | 类型 | 说明 |
-|------|------|------|
-| `name` | string | 子 Agent 的唯一名称，用于在 `Task` 工具中引用 |
-| `system_prompt` | string | 定义 Agent 角色、能力和边界的系统提示词 |
 
 ## 工具安全边界
 

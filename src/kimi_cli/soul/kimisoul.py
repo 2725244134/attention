@@ -20,7 +20,7 @@ from kosong.chat_provider import (
 from kosong.message import Message
 from tenacity import RetryCallState, retry_if_exception, stop_after_attempt, wait_exponential_jitter
 
-from kimi_cli.llm import ModelCapability
+from kimi_cli.llm import LLM, ModelCapability
 from kimi_cli.skill import Skill, read_skill_text
 from kimi_cli.skill.flow import Flow, FlowEdge, FlowNode, parse_choice
 from kimi_cli.soul import (
@@ -91,6 +91,9 @@ class KimiSoul:
         agent: Agent,
         *,
         context: Context,
+        session_id: str | None = None,
+        runtime_state: dict[str, Any] | None = None,
+        llm_override: LLM | None = None,
     ):
         """
         Initialize the soul.
@@ -104,6 +107,9 @@ class KimiSoul:
         self._approval = agent.runtime.approval
         self._context = context
         self._loop_control = agent.runtime.config.loop_control
+        self._session_id = session_id or agent.runtime.session.id
+        self._runtime_state = dict(runtime_state or {})
+        self._llm_override = llm_override
 
         self._slash_commands = self._build_slash_commands()
         self._slash_command_map = self._index_slash_commands(self._slash_commands)
@@ -114,20 +120,20 @@ class KimiSoul:
 
     @property
     def model_name(self) -> str:
-        return self._runtime.llm.chat_provider.model_name if self._runtime.llm else ""
+        return self._active_llm.chat_provider.model_name if self._active_llm else ""
 
     @property
     def model_capabilities(self) -> set[ModelCapability] | None:
-        if self._runtime.llm is None:
+        if self._active_llm is None:
             return None
-        return self._runtime.llm.capabilities
+        return self._active_llm.capabilities
 
     @property
     def thinking(self) -> bool | None:
         """Whether thinking mode is enabled."""
-        if self._runtime.llm is None:
+        if self._active_llm is None:
             return None
-        if thinking_effort := self._runtime.llm.chat_provider.thinking_effort:
+        if thinking_effort := self._active_llm.chat_provider.thinking_effort:
             return thinking_effort != "off"
         return None
 
@@ -152,9 +158,13 @@ class KimiSoul:
 
     @property
     def _context_usage(self) -> float:
-        if self._runtime.llm is not None:
-            return self._context.token_count / self._runtime.llm.max_context_size
+        if self._active_llm is not None:
+            return self._context.token_count / self._active_llm.max_context_size
         return 0.0
+
+    @property
+    def _active_llm(self):
+        return self._llm_override or self._runtime.llm
 
     @property
     def wire_file(self) -> WireFile:
@@ -193,20 +203,23 @@ class KimiSoul:
         wire_send(TurnEnd())
 
     async def _turn(self, user_message: Message) -> TurnOutcome:
-        if self._runtime.llm is None:
+        if self._active_llm is None:
             raise LLMNotSet()
 
-        if missing_caps := check_message(user_message, self._runtime.llm.capabilities):
-            raise LLMNotSupported(self._runtime.llm, list(missing_caps))
+        if missing_caps := check_message(user_message, self._active_llm.capabilities):
+            raise LLMNotSupported(self._active_llm, list(missing_caps))
 
         return await self._agent_loop([user_message])
 
     def _build_slash_commands(self) -> list[SlashCommand[Any]]:
         commands: list[SlashCommand[Any]] = list(soul_slash_registry.list_commands())
         seen_names = {cmd.name for cmd in commands}
+        allowed_skills = self._allowed_skill_names()
 
         for skill in self._runtime.skills.values():
             if skill.type not in ("standard", "flow"):
+                continue
+            if allowed_skills is not None and skill.name.casefold() not in allowed_skills:
                 continue
             name = f"{SKILL_COMMAND_PREFIX}{skill.name}"
             if name in seen_names:
@@ -227,6 +240,8 @@ class KimiSoul:
 
         for skill in self._runtime.skills.values():
             if skill.type != "flow":
+                continue
+            if allowed_skills is not None and skill.name.casefold() not in allowed_skills:
                 continue
             if skill.flow is None:
                 logger.warning("Flow skill {name} has no flow; skipping", name=skill.name)
@@ -250,6 +265,12 @@ class KimiSoul:
             seen_names.add(command_name)
 
         return commands
+
+    def _allowed_skill_names(self) -> set[str] | None:
+        allowed = self._runtime_state.get("allowed_skills")
+        if not isinstance(allowed, list):
+            return None
+        return {str(name).casefold() for name in allowed}
 
     @staticmethod
     def _index_slash_commands(
@@ -283,7 +304,7 @@ class KimiSoul:
 
     async def _agent_loop(self, new_messages: Sequence[Message]) -> TurnOutcome:
         """The main agent loop for one run."""
-        assert self._runtime.llm is not None
+        assert self._active_llm is not None
         if isinstance(self._agent.toolset, KimiToolset):
             await self._agent.toolset.wait_for_mcp_tools()
 
@@ -320,7 +341,7 @@ class KimiSoul:
             step_outcome: StepOutcome | None = None
             try:
                 reserved = self._loop_control.reserved_context_size
-                if self._context.token_count + reserved >= self._runtime.llm.max_context_size:
+                if self._context.token_count + reserved >= self._active_llm.max_context_size:
                     raise RuntimeError(
                         "Context exceeds the model limit. Use /handoff to create a new anchor "
                         "boundary or /reset to start a fresh tape."
@@ -357,8 +378,8 @@ class KimiSoul:
     async def _step(self, *, new_messages: Sequence[Message]) -> StepOutcome | None:
         """Run a single step and return a stop outcome, or None to continue."""
         # already checked in `run`
-        assert self._runtime.llm is not None
-        chat_provider = self._runtime.llm.chat_provider
+        assert self._active_llm is not None
+        chat_provider = self._active_llm.chat_provider
         run_id = uuid.uuid4().hex
 
         @tenacity.retry(
@@ -371,10 +392,12 @@ class KimiSoul:
         async def _kosong_step_with_retry() -> StepResult:
             with denwa_renji.connect(
                 DMail(
+                    session_id=self._session_id,
                     tape_name=self._context.tape_name,
                     tape_service=self._context.tape_service,
                     tape_context=self._context.tape_context,
                     run_id=run_id,
+                    state=self._build_runtime_state(),
                 )
             ):
                 return await kosong.step_with_tape(
@@ -411,6 +434,14 @@ class KimiSoul:
         if result.tool_calls:
             return None
         return StepOutcome(stop_reason="no_tool_calls", assistant_message=result.message)
+
+    def _build_runtime_state(self) -> dict[str, Any]:
+        state = dict(self._runtime_state)
+        state.setdefault("session_id", self._session_id)
+        state.setdefault("_runtime_workspace", str(self._runtime.session.work_dir))
+        state.setdefault("_runtime_agent", self._agent)
+        state.setdefault("_runtime_agent_name", self._agent.name)
+        return state
 
     @staticmethod
     def _is_retryable_error(exception: BaseException) -> bool:

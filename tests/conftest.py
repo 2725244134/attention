@@ -14,7 +14,6 @@ from kaos import get_current_kaos, reset_current_kaos, set_current_kaos
 from kaos.local import LocalKaos
 from kaos.path import KaosPath
 from kosong.chat_provider.mock import MockChatProvider
-from kosong.tooling.empty import EmptyToolset
 from pydantic import SecretStr
 
 from kimi_cli.auth.oauth import OAuthManager
@@ -22,7 +21,7 @@ from kimi_cli.config import Config, MoonshotSearchConfig, get_default_config
 from kimi_cli.llm import ALL_MODEL_CAPABILITIES, LLM
 from kimi_cli.metadata import WorkDirMeta
 from kimi_cli.session import Session
-from kimi_cli.soul.agent import Agent, BuiltinSystemPromptArgs, LaborMarket, Runtime
+from kimi_cli.soul.agent import BuiltinSystemPromptArgs, Runtime
 from kimi_cli.soul.approval import Approval
 from kimi_cli.soul.toolset import KimiToolset
 from kimi_cli.tape import session_tape_name
@@ -32,7 +31,6 @@ from kimi_cli.tools.file.read import ReadFile
 from kimi_cli.tools.file.read_media import ReadMediaFile
 from kimi_cli.tools.file.replace import StrReplaceFile
 from kimi_cli.tools.file.write import WriteFile
-from kimi_cli.tools.multiagent.create import CreateSubagent
 from kimi_cli.tools.multiagent.task import Task
 from kimi_cli.tools.shell import Shell
 from kimi_cli.tools.think import Think
@@ -121,12 +119,6 @@ def approval() -> Approval:
 
 
 @pytest.fixture
-def labor_market() -> LaborMarket:
-    """Create a LaborMarket instance."""
-    return LaborMarket()
-
-
-@pytest.fixture
 def environment() -> Environment:
     """Create an Environment instance."""
     if platform.system() == "Windows":
@@ -154,7 +146,6 @@ def runtime(
     builtin_args: BuiltinSystemPromptArgs,
     session: Session,
     approval: Approval,
-    labor_market: LaborMarket,
     environment: Environment,
 ) -> Runtime:
     """Create a Runtime instance."""
@@ -164,20 +155,9 @@ def runtime(
         builtin_args=builtin_args,
         session=session,
         approval=approval,
-        labor_market=labor_market,
         environment=environment,
         skills={},
         oauth=OAuthManager(config),
-    )
-    rt.labor_market.add_fixed_subagent(
-        "mocker",
-        Agent(
-            name="Mocker",
-            system_prompt="You are a mock agent for testing.",
-            toolset=EmptyToolset(),
-            runtime=rt.copy_for_fixed_subagent(),
-        ),
-        "The mock agent for testing purposes.",
     )
     return rt
 
@@ -206,12 +186,6 @@ def tool_call_context(tool_name: str) -> Generator[None]:
 def task_tool(runtime: Runtime) -> Task:
     """Create a Task tool instance."""
     return Task(runtime)
-
-
-@pytest.fixture
-def create_subagent_tool(toolset: KimiToolset, runtime: Runtime) -> CreateSubagent:
-    """Create a CreateSubagent tool instance."""
-    return CreateSubagent(toolset, runtime)
 
 
 @pytest.fixture

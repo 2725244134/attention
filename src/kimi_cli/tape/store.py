@@ -1,18 +1,33 @@
 from __future__ import annotations
 
+import contextlib
+import contextvars
+import itertools
 import json
 import re
 import threading
 from dataclasses import asdict
 from pathlib import Path
+from typing import cast
 
 from kosong.contrib.context.tape import TapeEntry, TapeQuery
-from kosong.contrib.context.tape.store import InMemoryQueryMixin, TapeStore
+from kosong.contrib.context.tape.store import (
+    AsyncTapeStore,
+    AsyncTapeStoreAdapter,
+    InMemoryQueryMixin,
+    InMemoryTapeStore,
+    TapeStore,
+    is_async_tape_store,
+)
 
 WORD_PATTERN = re.compile(r"[a-z0-9_/-]+")
 MIN_FUZZY_QUERY_LENGTH = 3
 MIN_FUZZY_SCORE = 80
 MAX_FUZZY_CANDIDATES = 128
+_current_store: contextvars.ContextVar[TapeStore | None] = contextvars.ContextVar(
+    "current_fork_tape_store",
+    default=None,
+)
 
 
 def _entry_text(entry: TapeEntry) -> str:
@@ -27,6 +42,105 @@ def _entry_text(entry: TapeEntry) -> str:
         default=str,
         sort_keys=True,
     )
+
+
+class EmptyTapeStore:
+    """Sync TapeStore sentinel that always returns empty results."""
+
+    def list_tapes(self) -> list[str]:
+        return []
+
+    def reset(self, tape: str) -> None:
+        del tape
+
+    def fetch_all(self, query: TapeQuery[TapeStore]):
+        del query
+        return []
+
+    def append(self, tape: str, entry: TapeEntry) -> None:
+        del tape, entry
+
+
+_empty_store = EmptyTapeStore()
+
+
+class ForkTapeStore:
+    """Bub-style scoped tape overlay with optional merge-back."""
+
+    def __init__(self, parent: AsyncTapeStore | TapeStore) -> None:
+        self._raw_parent = parent
+        if is_async_tape_store(parent):
+            self._parent = parent
+        else:
+            self._parent = AsyncTapeStoreAdapter(parent)
+
+    @property
+    def _current(self) -> TapeStore:
+        return _current_store.get() or _empty_store
+
+    @property
+    def _in_fork(self) -> bool:
+        return _current_store.get() is not None
+
+    def tape_path(self, tape: str) -> Path:
+        if hasattr(self._raw_parent, "tape_path"):
+            return cast(FileTapeStore, self._raw_parent).tape_path(tape)
+        raise AttributeError("Parent tape store does not expose tape_path().")
+
+    async def list_tapes(self) -> list[str]:
+        return cast(list[str], await self._parent.list_tapes())
+
+    async def reset(self, tape: str) -> None:
+        if self._in_fork:
+            self._current.reset(tape)
+        await self._parent.reset(tape)
+
+    async def fetch_all(self, query: TapeQuery[AsyncTapeStore]):
+        if not self._in_fork:
+            return await self._parent.fetch_all(query)
+
+        try:
+            parent_entries = list(await self._parent.fetch_all(query))
+        except Exception:
+            parent_entries = []
+
+        overlay_entries: list[TapeEntry] = []
+        current = self._current
+        if hasattr(current, "read"):
+            for entry in cast(list[TapeEntry], current.read(query.tape) or []):
+                if query._kinds and entry.kind not in query._kinds:
+                    continue
+                if entry.kind == "anchor" and (
+                    query._after_last
+                    or (
+                        query._after_anchor is not None
+                        and entry.payload.get("name") == query._after_anchor
+                    )
+                ):
+                    overlay_entries.clear()
+                    parent_entries = []
+                overlay_entries.append(entry)
+        return itertools.chain(parent_entries, overlay_entries)
+
+    async def append(self, tape: str, entry: TapeEntry) -> None:
+        if not self._in_fork:
+            await self._parent.append(tape, entry)
+            return
+        self._current.append(tape, entry)
+
+    @contextlib.asynccontextmanager
+    async def fork(self, tape: str, merge_back: bool = True):
+        overlay = InMemoryTapeStore()
+        token = _current_store.set(overlay)
+        try:
+            yield
+        finally:
+            _current_store.reset(token)
+            if merge_back:
+                entries = overlay.read(tape)
+                if entries:
+                    for entry in entries:
+                        await self._parent.append(tape, entry)
 
 
 class FileTapeStore(InMemoryQueryMixin):

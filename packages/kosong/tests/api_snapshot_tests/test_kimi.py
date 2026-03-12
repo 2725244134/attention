@@ -3,11 +3,18 @@
 import json
 
 import respx
-from common import COMMON_CASES, Case, make_chat_completion_response, run_test_cases
+from common import (
+    COMMON_CASES,
+    Case,
+    make_chat_completion_response,
+    run_test_cases,
+)
 from httpx import Response
 from inline_snapshot import snapshot
+from kimi_cli.tools.tape import TapeHandoff, TapeInfo, TapeReset, TapeSearch
 
 from kosong.chat_provider.kimi import Kimi
+from kosong.chat_provider.openai_common import tool_to_openai
 from kosong.message import Message, TextPart, ThinkPart
 from kosong.tooling import Tool
 
@@ -317,3 +324,16 @@ async def test_kimi_with_thinking():
             pass
         body = json.loads(mock.calls.last.request.content.decode())
         assert body["reasoning_effort"] == snapshot("high")
+
+
+def test_kimi_serializes_provider_safe_tape_tool_names():
+    converted = [
+        tool_to_openai(TapeInfo().base),
+        tool_to_openai(TapeSearch().base),
+        tool_to_openai(TapeHandoff().base),
+        tool_to_openai(TapeReset().base),
+    ]
+
+    assert [tool["function"]["name"] for tool in converted] == snapshot(
+        ["tape_info", "tape_search", "tape_handoff", "tape_reset"]
+    )

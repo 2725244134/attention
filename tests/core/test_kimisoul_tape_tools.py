@@ -7,13 +7,15 @@ from typing import Self
 
 from kosong.chat_provider import StreamedMessagePart
 from kosong.message import Message, TextPart, ToolCall
-from kosong.tooling import Toolset
+from kosong.tooling import CallableTool2, ToolOk, ToolReturnValue, Toolset
 from kosong.tooling.simple import SimpleToolset
+from pydantic import BaseModel
 
 from kimi_cli.llm import ALL_MODEL_CAPABILITIES, LLM
 from kimi_cli.soul import run_soul
 from kimi_cli.soul.agent import Agent, Runtime
 from kimi_cli.soul.context import Context
+from kimi_cli.soul.denwarenji import denwa_renji
 from kimi_cli.soul.kimisoul import KimiSoul
 from kimi_cli.tape import FileTapeStore, TapeService
 from kimi_cli.tools.tape import TapeInfo
@@ -75,6 +77,27 @@ class SequenceChatProvider:
         return self
 
 
+class EmptyParams(BaseModel):
+    pass
+
+
+class DMailProbe(CallableTool2[EmptyParams]):
+    name = "dmail.probe"
+    params = EmptyParams
+    description = "Read the active DMail state."
+
+    async def __call__(self, params: EmptyParams) -> ToolReturnValue:
+        del params
+        dmail = denwa_renji.require_dmail()
+        return ToolOk(
+            output=(
+                f"session={dmail.session_id};"
+                f"workspace={dmail.state.get('_runtime_workspace')};"
+                f"phase={dmail.state.get('phase')}"
+            )
+        )
+
+
 def _make_soul(runtime: Runtime, toolset: Toolset, tmp_path: Path) -> tuple[KimiSoul, Context]:
     llm = LLM(
         chat_provider=SequenceChatProvider(
@@ -82,7 +105,7 @@ def _make_soul(runtime: Runtime, toolset: Toolset, tmp_path: Path) -> tuple[Kimi
                 [
                     ToolCall(
                         id="call-1",
-                        function=ToolCall.FunctionBody(name="tape.info", arguments="{}"),
+                        function=ToolCall.FunctionBody(name="tape_info", arguments="{}"),
                     )
                 ],
                 [TextPart(text="done")],
@@ -101,7 +124,6 @@ def _make_soul(runtime: Runtime, toolset: Toolset, tmp_path: Path) -> tuple[Kimi
             session=runtime.session,
             builtin_args=runtime.builtin_args,
             approval=runtime.approval,
-            labor_market=runtime.labor_market,
             environment=runtime.environment,
             skills=runtime.skills,
             oauth=runtime.oauth,
@@ -130,5 +152,67 @@ async def test_kimisoul_binds_active_tape_for_tape_tools(runtime: Runtime, tmp_p
 
     tool_messages = [message for message in context.history if message.role == "tool"]
     assert len(tool_messages) == 1
-    assert tool_messages[0].name == "tape.info"
+    assert tool_messages[0].name == "tape_info"
     assert "name: history" in tool_messages[0].extract_text("\n")
+
+
+async def test_kimisoul_binds_session_and_runtime_state_into_dmail(
+    runtime: Runtime,
+    tmp_path: Path,
+) -> None:
+    llm = LLM(
+        chat_provider=SequenceChatProvider(
+            [
+                [
+                    ToolCall(
+                        id="call-1",
+                        function=ToolCall.FunctionBody(name="dmail.probe", arguments="{}"),
+                    )
+                ],
+                [TextPart(text="done")],
+            ]
+        ),
+        max_context_size=100_000,
+        capabilities=ALL_MODEL_CAPABILITIES,
+    )
+    agent = Agent(
+        name="Test Agent",
+        system_prompt="Test system prompt.",
+        toolset=SimpleToolset([DMailProbe()]),
+        runtime=Runtime(
+            config=runtime.config,
+            llm=llm,
+            session=runtime.session,
+            builtin_args=runtime.builtin_args,
+            approval=runtime.approval,
+            environment=runtime.environment,
+            skills=runtime.skills,
+            oauth=runtime.oauth,
+        ),
+    )
+    context = Context(
+        tape_service=TapeService(
+            store=FileTapeStore(tmp_path / "tapes"),
+            archive_dir=tmp_path / "tape-archives",
+        ),
+        tape_name="history",
+    )
+    soul = KimiSoul(
+        agent,
+        context=context,
+        session_id="temp/abcd1234",
+        runtime_state={"phase": "forked"},
+    )
+    await context.restore()
+
+    async def _ui_loop(wire) -> None:
+        await wire.join()
+
+    await run_soul(soul, "probe dmail", _ui_loop, asyncio.Event())
+
+    tool_messages = [message for message in context.history if message.role == "tool"]
+    assert len(tool_messages) == 1
+    text = tool_messages[0].extract_text("\n")
+    assert "session=temp/abcd1234" in text
+    assert "phase=forked" in text
+    assert "_runtime_workspace" not in text

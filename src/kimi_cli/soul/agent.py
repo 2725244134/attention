@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -69,10 +68,8 @@ class Runtime:
     session: Session
     builtin_args: BuiltinSystemPromptArgs
     approval: Approval
-    labor_market: LaborMarket
     environment: Environment
     skills: dict[str, Skill]
-
     @staticmethod
     async def create(
         config: Config,
@@ -115,37 +112,8 @@ class Runtime:
                 KIMI_SKILLS=skills_formatted or "No skills found.",
             ),
             approval=Approval(yolo=yolo),
-            labor_market=LaborMarket(),
             environment=environment,
             skills=skills_by_name,
-        )
-
-    def copy_for_fixed_subagent(self) -> Runtime:
-        """Clone runtime for fixed subagent."""
-        return Runtime(
-            config=self.config,
-            oauth=self.oauth,
-            llm=self.llm,
-            session=self.session,
-            builtin_args=self.builtin_args,
-            approval=self.approval.share(),
-            labor_market=LaborMarket(),  # fixed subagent has its own LaborMarket
-            environment=self.environment,
-            skills=self.skills,
-        )
-
-    def copy_for_dynamic_subagent(self) -> Runtime:
-        """Clone runtime for dynamic subagent."""
-        return Runtime(
-            config=self.config,
-            oauth=self.oauth,
-            llm=self.llm,
-            session=self.session,
-            builtin_args=self.builtin_args,
-            approval=self.approval.share(),
-            labor_market=self.labor_market,  # dynamic subagent shares LaborMarket with main agent
-            environment=self.environment,
-            skills=self.skills,
         )
 
 
@@ -158,27 +126,6 @@ class Agent:
     toolset: Toolset
     runtime: Runtime
     """Each agent has its own runtime, which should be derived from its main agent."""
-
-
-class LaborMarket:
-    def __init__(self):
-        self.fixed_subagents: dict[str, Agent] = {}
-        self.fixed_subagent_descs: dict[str, str] = {}
-        self.dynamic_subagents: dict[str, Agent] = {}
-
-    @property
-    def subagents(self) -> Mapping[str, Agent]:
-        """Get all subagents in the labor market."""
-        return {**self.fixed_subagents, **self.dynamic_subagents}
-
-    def add_fixed_subagent(self, name: str, agent: Agent, description: str):
-        """Add a fixed subagent."""
-        self.fixed_subagents[name] = agent
-        self.fixed_subagent_descs[name] = description
-
-    def add_dynamic_subagent(self, name: str, agent: Agent):
-        """Add a dynamic subagent."""
-        self.dynamic_subagents[name] = agent
 
 
 async def load_agent(
@@ -208,16 +155,6 @@ async def load_agent(
         runtime.builtin_args,
     )
 
-    # load subagents before loading tools because Task tool depends on LaborMarket on initialization
-    for subagent_name, subagent_spec in agent_spec.subagents.items():
-        logger.debug("Loading subagent: {subagent_name}", subagent_name=subagent_name)
-        subagent = await load_agent(
-            subagent_spec.path,
-            runtime.copy_for_fixed_subagent(),
-            mcp_configs=mcp_configs,
-        )
-        runtime.labor_market.add_fixed_subagent(subagent_name, subagent, subagent_spec.description)
-
     toolset = KimiToolset()
     tool_deps = {
         KimiToolset: toolset,
@@ -227,7 +164,6 @@ async def load_agent(
         BuiltinSystemPromptArgs: runtime.builtin_args,
         Session: runtime.session,
         Approval: runtime.approval,
-        LaborMarket: runtime.labor_market,
         Environment: runtime.environment,
     }
     tools = agent_spec.tools

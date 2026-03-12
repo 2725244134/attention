@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from typing import Any
 
 from kosong.contrib.context.tape import TapeContext
 
@@ -14,10 +15,12 @@ from kimi_cli.tape import TapeService
 class DMail:
     """Runtime tape context exposed to tape-native tools."""
 
+    session_id: str
     tape_name: str
     tape_service: TapeService
     tape_context: TapeContext
     run_id: str
+    state: dict[str, Any]
 
 
 _current_dmail = ContextVar[DMail | None]("current_dmail", default=None)
@@ -45,4 +48,3 @@ class DenwaRenji:
 
 
 denwa_renji = DenwaRenji()
-

@@ -3,6 +3,8 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import uuid
+from collections.abc import AsyncGenerator
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,7 +22,7 @@ from kosong.utils.typing import JsonType
 
 from kimi_cli.share import get_share_dir
 
-from .store import FileTapeStore
+from .store import FileTapeStore, ForkTapeStore
 
 
 def get_tapes_dir() -> Path:
@@ -67,11 +69,19 @@ class TapeService:
     def __init__(
         self,
         *,
-        store: FileTapeStore | None = None,
+        store: ForkTapeStore | FileTapeStore | None = None,
         archive_dir: Path | None = None,
         default_context: TapeContext | None = None,
     ) -> None:
-        self._store = store or FileTapeStore(get_tapes_dir())
+        if store is None:
+            base_store = FileTapeStore(get_tapes_dir())
+            fork_store = ForkTapeStore(base_store)
+        elif isinstance(store, ForkTapeStore):
+            fork_store = store
+        else:
+            base_store = store
+            fork_store = ForkTapeStore(base_store)
+        self._store = fork_store
         self._archive_dir = archive_dir or get_tape_archives_dir()
         self._manager = AsyncTapeManager(
             store=self._store,
@@ -92,8 +102,32 @@ class TapeService:
     def session_tape_name(self, session_id: str, workspace: Path) -> str:
         return session_tape_name(session_id, workspace)
 
+    def build_temp_session_id(self) -> str:
+        return f"temp/{uuid.uuid4().hex[:8]}"
+
+    def resolve_session_id(
+        self,
+        *,
+        requested: str | None,
+        current_session_id: str,
+    ) -> str:
+        if requested in (None, "", "temp"):
+            return self.build_temp_session_id()
+        if requested == "inherit":
+            return current_session_id
+        return requested
+
     def query_tape(self, tape_name: str):
         return self._manager.query_tape(tape_name)
+
+    @contextlib.asynccontextmanager
+    async def fork_tape(
+        self,
+        tape_name: str,
+        merge_back: bool = True,
+    ) -> AsyncGenerator[None, None]:
+        async with self._store.fork(tape_name, merge_back=merge_back):
+            yield
 
     async def list_tapes(self) -> list[str]:
         return await self._manager.list_tapes()

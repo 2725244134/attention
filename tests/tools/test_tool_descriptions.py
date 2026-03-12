@@ -6,7 +6,6 @@ import platform
 import pytest
 from inline_snapshot import snapshot
 
-from kimi_cli.tools.multiagent.create import CreateSubagent
 from kimi_cli.tools.shell import Shell
 from kimi_cli.tools.file.glob import Glob
 from kimi_cli.tools.file.grep_local import Grep
@@ -25,51 +24,27 @@ def test_task_description(task_tool: Task):
     """Test the description of Task tool."""
     assert task_tool.base.description == snapshot(
         """\
-Spawn a subagent to perform a specific task. Subagent will be spawned with a fresh context without any history of yours.
+Spawn a subagent run to perform a specific task. The tool keeps the public Kimi name `Task`, but its runtime behavior follows Bub's `subagent` model: it reruns the current agent in a new or inherited session instead of selecting a separate predefined subagent type.
+
+The tool accepts the following runtime controls:
+
+- `prompt`: the task for the subagent run. Provide all required background because the subagent run only sees what you put in the prompt plus the selected tape context.
+- `session="temp"` (default): run in an isolated disposable session/tape. Its tape writes do not merge back into your current session.
+- `session="inherit"`: reuse the current active session and merge the forked tape writes back into that session.
+- `session="<custom>"`: run in a dedicated persistent session/tape.
+- `model`, `allowed_tools`, and `allowed_skills`: optional runtime overrides for this single subagent run.
 
 **Context Isolation**
 
-Context isolation is one of the key benefits of using subagents. By delegating tasks to subagents, you can keep your main context clean and focused on the main goal requested by the user.
+Context isolation is one of the key benefits of using subagent runs. By delegating a narrow task to another session, you can keep your main context focused on the user's primary request while still collecting a summarized result.
 
-Here are some scenarios you may want this tool for context isolation:
+Here are some scenarios where this tool is a good fit:
 
-- You wrote some code and it did not work as expected. In this case you can spawn a subagent to fix the code, asking the subagent to return how it is fixed. This can potentially benefit because the detailed process of fixing the code may not be relevant to your main goal, and may clutter your context.
-- When you need some latest knowledge of a specific library, framework or technology to proceed with your task, you can spawn a subagent to search on the internet for the needed information and return to you the gathered relevant information, for example code examples, API references, etc. This can avoid ton of irrelevant search results in your own context.
+- You wrote some code and it did not work as expected. Spawn a subagent run to investigate or repair it, then summarize the outcome back to the main session.
+- You need targeted research about a library, framework, or API before continuing the main task. Spawn a subagent run to gather the relevant details and return with a concise summary.
+- You have multiple independent subtasks. Spawn multiple Task runs in parallel so each session can work independently without polluting the others.
 
-DO NOT directly forward the user prompt to Task tool. DO NOT simply spawn Task tool for each todo item. This will cause the user confused because the user cannot see what the subagent do. Only you can see the response from the subagent. So, only spawn subagents for very specific and narrow tasks like fixing a compilation error, or searching for a specific solution.
-
-**Parallel Multi-Tasking**
-
-Parallel multi-tasking is another key benefit of this tool. When the user request involves multiple subtasks that are independent of each other, you can use Task tool multiple times in a single response to let subagents work in parallel for you.
-
-Examples:
-
-- User requests to code, refactor or fix multiple modules/files in a project, and they can be tested independently. In this case you can spawn multiple subagents each working on a different module/file.
-- When you need to analyze a huge codebase (> hundreds of thousands of lines), you can spawn multiple subagents each exploring on a different part of the codebase and gather the summarized results.
-- When you need to search the web for multiple queries, you can spawn multiple subagents for better efficiency.
-
-**Available Subagents:**
-
-- `mocker`: The mock agent for testing purposes.
-"""
-    )
-
-
-def test_create_subagent_description(create_subagent_tool: CreateSubagent):
-    """Test the description of CreateSubagent tool."""
-    assert create_subagent_tool.base.description == snapshot(
-        """\
-Create a custom subagent with specific system prompt and name for reuse.
-
-Usage:
-- Define specialized agents with custom roles and boundaries
-- Created agents can be referenced by name in the Task tool
-- Use this when you need a specific agent type not covered by predefined agents
-- The created agent configuration will be saved and can be used immediately
-
-Example workflow:
-1. Use CreateSubagent to define a specialized agent (e.g., 'code_reviewer')
-2. Use the Task tool with agent='code_reviewer' to launch the created agent
+DO NOT directly forward the full user prompt to Task. DO NOT spawn Task for every todo item. The user cannot see the internal subagent tape; only you see the returned summary. Use it only for specific, narrow, and well-scoped subtasks.
 """
     )
 

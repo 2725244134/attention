@@ -109,7 +109,6 @@ def _runtime_with_llm(runtime: Runtime, llm: LLM) -> Runtime:
         session=runtime.session,
         builtin_args=runtime.builtin_args,
         approval=runtime.approval,
-        labor_market=runtime.labor_market,
         environment=runtime.environment,
         skills=runtime.skills,
         oauth=runtime.oauth,

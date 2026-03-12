@@ -70,3 +70,57 @@ async def test_file_tape_store_search_supports_substring_and_fuzzy(tmp_path: Pat
 
     assert len(fuzzy_matches) == 1
     assert Message.model_validate(fuzzy_matches[0].payload).extract_text(" ") == "apple pie recipe"
+
+
+@pytest.mark.asyncio
+async def test_fork_tape_merge_back_true_appends_overlay_entries(tmp_path: Path) -> None:
+    service = TapeService(
+        store=FileTapeStore(tmp_path / "tapes"),
+        archive_dir=tmp_path / "tape-archives",
+    )
+
+    await service.ensure_bootstrap_anchor("demo")
+    async with service.fork_tape("demo", merge_back=True):
+        await service.append_messages("demo", [_message("user", "overlay visible")])
+        inside = await service.read_messages("demo")
+        assert inside[-1].extract_text(" ") == "overlay visible"
+
+    outside = await service.read_messages("demo")
+    assert outside[-1].extract_text(" ") == "overlay visible"
+
+
+@pytest.mark.asyncio
+async def test_fork_tape_merge_back_false_discards_overlay_entries(tmp_path: Path) -> None:
+    service = TapeService(
+        store=FileTapeStore(tmp_path / "tapes"),
+        archive_dir=tmp_path / "tape-archives",
+    )
+
+    await service.ensure_bootstrap_anchor("demo")
+    async with service.fork_tape("demo", merge_back=False):
+        await service.append_messages("demo", [_message("user", "temp only")])
+        inside = await service.read_messages("demo")
+        assert inside[-1].extract_text(" ") == "temp only"
+
+    outside = await service.read_messages("demo")
+    assert outside == []
+
+
+@pytest.mark.asyncio
+async def test_fork_tape_last_anchor_prefers_overlay_anchor_boundary(tmp_path: Path) -> None:
+    service = TapeService(
+        store=FileTapeStore(tmp_path / "tapes"),
+        archive_dir=tmp_path / "tape-archives",
+    )
+
+    await service.ensure_bootstrap_anchor("demo")
+    await service.append_messages("demo", [_message("user", "before handoff")])
+    await service.handoff("demo", name="phase-1", state={"summary": "phase one"})
+    await service.append_messages("demo", [_message("user", "persisted after phase-1")])
+
+    async with service.fork_tape("demo", merge_back=False):
+        await service.handoff("demo", name="phase-2", state={"summary": "phase two"})
+        await service.append_messages("demo", [_message("user", "fork after phase-2")])
+
+        messages = await service.read_messages("demo")
+        assert [message.extract_text(" ") for message in messages] == ["fork after phase-2"]

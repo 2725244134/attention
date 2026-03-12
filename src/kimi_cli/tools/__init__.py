@@ -28,13 +28,9 @@ def extract_key_argument(json_content: str | streamingjson.Lexer, tool_name: str
     key_argument: str = ""
     match tool_name:
         case "Task":
-            if not isinstance(curr_args, dict) or not curr_args.get("description"):
+            if not isinstance(curr_args, dict) or not curr_args.get("prompt"):
                 return None
-            key_argument = str(curr_args["description"])
-        case "CreateSubagent":
-            if not isinstance(curr_args, dict) or not curr_args.get("name"):
-                return None
-            key_argument = str(curr_args["name"])
+            key_argument = str(curr_args["prompt"])
         case "Think":
             if not isinstance(curr_args, dict) or not curr_args.get("thought"):
                 return None
@@ -77,17 +73,17 @@ def extract_key_argument(json_content: str | streamingjson.Lexer, tool_name: str
             if not isinstance(curr_args, dict) or not curr_args.get("url"):
                 return None
             key_argument = str(curr_args["url"])
-        case "tape.info":
+        case "tape_info":
             return None
-        case "tape.search":
+        case "tape_search":
             if not isinstance(curr_args, dict) or not curr_args.get("query"):
                 return None
             key_argument = str(curr_args["query"])
-        case "tape.reset":
+        case "tape_reset":
             if not isinstance(curr_args, dict) or not curr_args.get("archive"):
                 return None
             key_argument = "archive=true"
-        case "tape.handoff":
+        case "tape_handoff":
             if not isinstance(curr_args, dict) or not curr_args.get("name"):
                 return None
             key_argument = str(curr_args["name"])

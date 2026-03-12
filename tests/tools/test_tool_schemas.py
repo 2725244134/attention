@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from inline_snapshot import snapshot
 
-from kimi_cli.tools.multiagent.create import CreateSubagent
 from kimi_cli.tools.shell import Shell
 from kimi_cli.tools.file.glob import Glob
 from kimi_cli.tools.file.grep_local import Grep
@@ -24,40 +23,38 @@ def test_task_params_schema(task_tool: Task):
     assert task_tool.base.parameters == snapshot(
         {
             "properties": {
-                "description": {
-                    "description": "A short (3-5 word) description of the task",
-                    "type": "string",
-                },
-                "subagent_name": {
-                    "description": "The name of the specialized subagent to use for this task",
-                    "type": "string",
-                },
                 "prompt": {
                     "description": "The task for the subagent to perform. You must provide a detailed prompt with all necessary background information because the subagent cannot see anything in your context.",
                     "type": "string",
                 },
-            },
-            "required": ["description", "subagent_name", "prompt"],
-            "type": "object",
-        }
-    )
-
-
-def test_create_subagent_params_schema(create_subagent_tool: CreateSubagent):
-    """Test the schema of CreateSubagent tool parameters."""
-    assert create_subagent_tool.base.parameters == snapshot(
-        {
-            "properties": {
-                "name": {
-                    "description": "Unique name for this agent configuration (e.g., 'summarizer', 'code_reviewer'). This name will be used to reference the agent in the Task tool.",
+                "session": {
+                    "default": "temp",
+                    "description": "Session strategy for the subagent. Use `temp` for an isolated disposable session, `inherit` to reuse the current active session, or provide a custom session ID for a dedicated persistent session.",
                     "type": "string",
                 },
-                "system_prompt": {
-                    "description": "System prompt defining the agent's role, capabilities, and boundaries.",
-                    "type": "string",
+                "model": {
+                    "anyOf": [{"type": "string"}, {"type": "null"}],
+                    "default": None,
+                    "description": "Optional model name override for the selected subagent run.",
+                },
+                "allowed_tools": {
+                    "anyOf": [
+                        {"items": {"type": "string"}, "type": "array"},
+                        {"type": "null"},
+                    ],
+                    "default": None,
+                    "description": "Optional allowlist of tool names visible to the subagent.",
+                },
+                "allowed_skills": {
+                    "anyOf": [
+                        {"items": {"type": "string"}, "type": "array"},
+                        {"type": "null"},
+                    ],
+                    "default": None,
+                    "description": "Optional allowlist of skill names exposed as slash commands to the subagent.",
                 },
             },
-            "required": ["name", "system_prompt"],
+            "required": ["prompt"],
             "type": "object",
         }
     )

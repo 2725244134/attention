@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -14,7 +13,6 @@ from kimi_cli.soul import wire_send
 from kimi_cli.soul.agent import load_agents_md
 from kimi_cli.soul.context import Context
 from kimi_cli.soul.message import system
-from kimi_cli.tape import FileTapeStore, TapeService
 from kimi_cli.tape.render import (
     render_tape_anchors,
     render_tape_info_list,
@@ -42,17 +40,23 @@ async def init(soul: KimiSoul, args: str):
     """Analyze the codebase and generate an `AGENTS.md` file"""
     from kimi_cli.soul.kimisoul import KimiSoul
 
-    with tempfile.TemporaryDirectory() as temp_dir:
-        # `/init` runs in a disposable tape instead of forking the active one.
-        # Merge-back and inherited subagent tape semantics belong to
-        # `add-tape-fork-isolation`, not to this migration.
-        tmp_tape_service = TapeService(
-            store=FileTapeStore(Path(temp_dir) / "tapes"),
-            archive_dir=Path(temp_dir) / "tape-archives",
-        )
-        tmp_context = Context(tape_service=tmp_tape_service, tape_name="init")
+    del args
+    temp_session_id = soul.context.tape_service.build_temp_session_id()
+    temp_tape_name = soul.context.tape_service.session_tape_name(
+        temp_session_id,
+        Path(str(soul.runtime.session.work_dir)),
+    )
+    tmp_context = Context(
+        tape_service=soul.context.tape_service,
+        tape_name=temp_tape_name,
+    )
+    tmp_soul = KimiSoul(
+        soul.agent,
+        context=tmp_context,
+        session_id=temp_session_id,
+    )
+    async with soul.context.tape_service.fork_tape(temp_tape_name, merge_back=False):
         await tmp_context.restore()
-        tmp_soul = KimiSoul(soul.agent, context=tmp_context)
         await tmp_soul.run(prompts.INIT)
 
     agents_md = await load_agents_md(soul.runtime.builtin_args.KIMI_WORK_DIR)

@@ -191,7 +191,9 @@ See [Agent Skills](../customization/skills.md#flow-skills) for details.
 
 Analyze the current project and generate an `AGENTS.md` file.
 
-This command starts a temporary sub-session to analyze the codebase structure and generate a project description document, helping the Agent better understand the project.
+This command starts a `temp/...` helper session on the shared tape runtime to analyze
+the codebase structure and generate a project description document. The helper run
+does not merge back into the current active session, so it keeps the main context clean.
 
 ### `/yolo`
 

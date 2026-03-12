@@ -191,7 +191,7 @@ Flow Skill 也可以通过 `/skill:<name>` 调用，此时作为普通 Skill 加
 
 分析当前项目并生成 `AGENTS.md` 文件。
 
-此命令会启动一个临时子会话分析代码库结构，生成项目说明文档，帮助 Agent 更好地理解项目。
+此命令会通过共享的 tape runtime 启动一个 `temp/...` 临时会话分析代码库结构，生成项目说明文档。该 helper run 默认不 merge back 到当前活动会话，因此不会污染当前上下文。
 
 ### `/yolo`
 
