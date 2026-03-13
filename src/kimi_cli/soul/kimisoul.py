@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from asyncio import QueueEmpty
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import kosong
@@ -33,8 +35,10 @@ from kimi_cli.soul import (
 )
 from kimi_cli.soul.agent import Agent, Runtime
 from kimi_cli.soul.context import Context
-from kimi_cli.soul.denwarenji import DMail, denwa_renji
-from kimi_cli.soul.message import check_message
+from kimi_cli.soul.denwarenji import DMail
+from kimi_cli.soul.dynamic_injection import DynamicInjection, DynamicInjectionProvider
+from kimi_cli.soul.dynamic_injections.plan_mode import PlanModeInjectionProvider
+from kimi_cli.soul.message import check_message, system_reminder
 from kimi_cli.soul.slash import registry as soul_slash_registry
 from kimi_cli.soul.toolset import KimiToolset
 from kimi_cli.tools.utils import ToolRejectedError
@@ -45,6 +49,7 @@ from kimi_cli.wire.types import (
     ApprovalRequest,
     ApprovalResponse,
     ContentPart,
+    SteerInput,
     StatusUpdate,
     StepBegin,
     StepInterrupted,
@@ -106,11 +111,23 @@ class KimiSoul:
         self._runtime = agent.runtime
         self._approval = agent.runtime.approval
         self._context = context
+        self._denwa_renji = agent.runtime.denwa_renji
         self._loop_control = agent.runtime.config.loop_control
         self._session_id = session_id or agent.runtime.session.id
         self._runtime_state = dict(runtime_state or {})
         self._llm_override = llm_override
 
+        self._steer_queue: asyncio.Queue[str | list[ContentPart]] = asyncio.Queue()
+        self._plan_mode: bool = self._runtime.session.state.plan_mode
+        self._plan_session_id: str | None = None
+        self._pending_plan_activation_injection: bool = False
+        if self._plan_mode:
+            self._ensure_plan_session_id()
+        self._injection_providers: list[DynamicInjectionProvider] = [
+            PlanModeInjectionProvider(),
+        ]
+
+        self._bind_plan_mode_tools()
         self._slash_commands = self._build_slash_commands()
         self._slash_command_map = self._index_slash_commands(self._slash_commands)
 
@@ -129,6 +146,115 @@ class KimiSoul:
         return self._active_llm.capabilities
 
     @property
+    def plan_mode(self) -> bool:
+        """Whether plan mode is active."""
+        return self._plan_mode
+
+    def add_injection_provider(self, provider: DynamicInjectionProvider) -> None:
+        """Register an additional dynamic injection provider."""
+        self._injection_providers.append(provider)
+
+    async def _collect_injections(self) -> list[DynamicInjection]:
+        injections: list[DynamicInjection] = []
+        for provider in self._injection_providers:
+            try:
+                injections.extend(await provider.get_injections(self._context.history, self))
+            except Exception:
+                logger.warning(
+                    "injection provider %s failed",
+                    type(provider).__name__,
+                    exc_info=True,
+                )
+        return injections
+
+    def _bind_plan_mode_tools(self) -> None:
+        """Bind plan mode state to tools that support it."""
+        if not isinstance(self._agent.toolset, KimiToolset):
+            return
+
+        def checker() -> bool:
+            return self._plan_mode
+
+        def path_getter() -> Path | None:
+            return self.get_plan_file_path()
+
+        from kimi_cli.tools.ask_user import AskUserQuestion
+        from kimi_cli.tools.file.write import WriteFile
+        from kimi_cli.tools.plan import ExitPlanMode
+        from kimi_cli.tools.plan.enter import EnterPlanMode
+
+        write_tool = self._agent.toolset.find("WriteFile")
+        if isinstance(write_tool, WriteFile):
+            write_tool.bind_plan_mode(checker, path_getter)
+
+        exit_tool = self._agent.toolset.find("ExitPlanMode")
+        if isinstance(exit_tool, ExitPlanMode):
+            exit_tool.bind(self.toggle_plan_mode, path_getter, checker)
+
+        enter_tool = self._agent.toolset.find("EnterPlanMode")
+        if isinstance(enter_tool, EnterPlanMode):
+
+            def yolo_checker() -> bool:
+                return self._approval.is_yolo()
+
+            enter_tool.bind(self.toggle_plan_mode, path_getter, checker, yolo_checker)
+
+        ask_tool = self._agent.toolset.find("AskUserQuestion")
+        if isinstance(ask_tool, AskUserQuestion):
+            ask_tool.bind_plan_mode(checker)
+
+    def _ensure_plan_session_id(self) -> None:
+        if self._plan_session_id is None:
+            self._plan_session_id = uuid.uuid4().hex
+
+    def _set_plan_mode(self, enabled: bool, *, source: Literal["manual", "tool"]) -> bool:
+        if enabled == self._plan_mode:
+            return self._plan_mode
+        self._plan_mode = enabled
+        if enabled:
+            self._ensure_plan_session_id()
+            self._pending_plan_activation_injection = source == "manual"
+        else:
+            self._pending_plan_activation_injection = False
+        self._runtime.session.state.plan_mode = self._plan_mode
+        self._runtime.session.save_state()
+        return self._plan_mode
+
+    def get_plan_file_path(self) -> Path | None:
+        if self._plan_session_id is None:
+            return None
+        from kimi_cli.tools.plan.heroes import get_plan_file_path
+
+        return get_plan_file_path(self._plan_session_id)
+
+    def read_current_plan(self) -> str | None:
+        if self._plan_session_id is None:
+            return None
+        from kimi_cli.tools.plan.heroes import read_plan_file
+
+        return read_plan_file(self._plan_session_id)
+
+    def clear_current_plan(self) -> None:
+        path = self.get_plan_file_path()
+        if path and path.exists():
+            path.unlink()
+
+    async def toggle_plan_mode(self) -> bool:
+        return self._set_plan_mode(not self._plan_mode, source="tool")
+
+    async def toggle_plan_mode_from_manual(self) -> bool:
+        return self._set_plan_mode(not self._plan_mode, source="manual")
+
+    async def set_plan_mode_from_manual(self, enabled: bool) -> bool:
+        return self._set_plan_mode(enabled, source="manual")
+
+    def consume_pending_plan_activation_injection(self) -> bool:
+        if not self._plan_mode or not self._pending_plan_activation_injection:
+            return False
+        self._pending_plan_activation_injection = False
+        return True
+
+    @property
     def thinking(self) -> bool | None:
         """Whether thinking mode is enabled."""
         if self._active_llm is None:
@@ -139,9 +265,14 @@ class KimiSoul:
 
     @property
     def status(self) -> StatusSnapshot:
+        token_count = self._context.token_count
+        max_size = self._active_llm.max_context_size if self._active_llm is not None else 0
         return StatusSnapshot(
             context_usage=self._context_usage,
             yolo_enabled=self._approval.is_yolo(),
+            plan_mode=self._plan_mode,
+            context_tokens=token_count,
+            max_context_tokens=max_size,
         )
 
     @property
@@ -201,6 +332,29 @@ class KimiSoul:
             await self._turn(user_message)
 
         wire_send(TurnEnd())
+
+    def steer(self, user_input: str | list[ContentPart]) -> None:
+        """Queue follow-up user input to be injected after the current step finishes."""
+        self._steer_queue.put_nowait(user_input)
+
+    async def _inject_steer(self, user_input: str | list[ContentPart]) -> None:
+        content = user_input if isinstance(user_input, list) else [TextPart(text=user_input)]
+        message = Message(role="user", content=content)
+        if self._active_llm is not None:
+            if missing_caps := check_message(message, self._active_llm.capabilities):
+                raise LLMNotSupported(self._active_llm, list(missing_caps))
+        await self._context.append_message(message)
+
+    async def _consume_pending_steers(self) -> bool:
+        consumed = False
+        while True:
+            try:
+                user_input = self._steer_queue.get_nowait()
+            except QueueEmpty:
+                return consumed
+            await self._inject_steer(user_input)
+            wire_send(SteerInput(user_input=user_input))
+            consumed = True
 
     async def _turn(self, user_message: Message) -> TurnOutcome:
         if self._active_llm is None:
@@ -302,7 +456,7 @@ class KimiSoul:
         _run_skill.__doc__ = skill.description
         return _run_skill
 
-    async def _agent_loop(self, new_messages: Sequence[Message]) -> TurnOutcome:
+    async def _agent_loop(self, new_messages: Sequence[Message] = ()) -> TurnOutcome:
         """The main agent loop for one run."""
         assert self._active_llm is not None
         if isinstance(self._agent.toolset, KimiToolset):
@@ -348,7 +502,10 @@ class KimiSoul:
                     )
 
                 logger.debug("Beginning step {step_no}", step_no=step_no)
-                step_outcome = await self._step(new_messages=pending_messages)
+                if pending_messages:
+                    step_outcome = await self._step(new_messages=pending_messages)
+                else:
+                    step_outcome = await self._step()
                 pending_messages = []
             except Exception:
                 # any other exception should interrupt the step
@@ -363,6 +520,9 @@ class KimiSoul:
                     except Exception:
                         logger.exception("Approval piping task failed")
 
+            if await self._consume_pending_steers():
+                continue
+
             if step_outcome is not None:
                 final_message = (
                     step_outcome.assistant_message
@@ -375,12 +535,21 @@ class KimiSoul:
                     step_count=step_no,
                 )
 
-    async def _step(self, *, new_messages: Sequence[Message]) -> StepOutcome | None:
+    async def _step(self, *, new_messages: Sequence[Message] = ()) -> StepOutcome | None:
         """Run a single step and return a stop outcome, or None to continue."""
         # already checked in `run`
         assert self._active_llm is not None
         chat_provider = self._active_llm.chat_provider
         run_id = uuid.uuid4().hex
+        effective_new_messages = list(new_messages)
+        await self._context.ensure_bootstrap()
+
+        injections = await self._collect_injections()
+        if injections:
+            reminder_text = "\n".join(system_reminder(inj.content).text for inj in injections)
+            effective_new_messages.append(
+                Message(role="user", content=[TextPart(text=reminder_text)])
+            )
 
         @tenacity.retry(
             retry=retry_if_exception(self._is_retryable_error),
@@ -390,42 +559,72 @@ class KimiSoul:
             reraise=True,
         )
         async def _kosong_step_with_retry() -> StepResult:
-            with denwa_renji.connect(
-                DMail(
-                    session_id=self._session_id,
-                    tape_name=self._context.tape_name,
-                    tape_service=self._context.tape_service,
-                    tape_context=self._context.tape_context,
-                    run_id=run_id,
-                    state=self._build_runtime_state(),
-                )
-            ):
-                return await kosong.step_with_tape(
-                    chat_provider,
-                    self._agent.system_prompt,
-                    self._agent.toolset,
-                    tape=self._context.tape_name,
-                    tape_manager=self._context.tape_manager,
-                    context=self._context.tape_context,
-                    new_messages=new_messages,
-                    on_message_part=wire_send,
-                    on_tool_result=wire_send,
-                    run_id=run_id,
-                )
+            attempted_provider_recovery = False
+            while True:
+                try:
+                    with self._denwa_renji.connect(
+                        DMail(
+                            session_id=self._session_id,
+                            tape_name=self._context.tape_name,
+                            tape_service=self._context.tape_service,
+                            tape_context=self._context.tape_context,
+                            run_id=run_id,
+                            state=self._build_runtime_state(),
+                        )
+                    ):
+                        return await kosong.step_with_tape(
+                            chat_provider,
+                            self._agent.system_prompt,
+                            self._agent.toolset,
+                            tape=self._context.tape_name,
+                            tape_manager=self._context.tape_manager,
+                            context=self._context.tape_context,
+                            new_messages=effective_new_messages,
+                            on_message_part=wire_send,
+                            on_tool_result=wire_send,
+                            run_id=run_id,
+                        )
+                except (APIConnectionError, APITimeoutError, APIEmptyResponseError) as exc:
+                    if attempted_provider_recovery:
+                        setattr(exc, "_kimi_provider_recovery_exhausted", True)
+                        raise
+
+                    recover = getattr(chat_provider, "on_retryable_error", None)
+                    if not callable(recover):
+                        raise
+
+                    attempted_provider_recovery = True
+                    if not recover(exc):
+                        raise
+
+                    logger.info(
+                        "Retrying step after provider recovery hook for {error_type}",
+                        error_type=type(exc).__name__,
+                    )
 
         result = await _kosong_step_with_retry()
         logger.debug("Got step result: {result}", result=result)
 
-        # wait for all tool results (may be interrupted)
+        plan_mode_before_tools = self._plan_mode
         results = await result.tool_results()
         logger.debug("Got tool results: {results}", results=results)
         await result.recorded()
         await asyncio.shield(self._context.refresh())
 
-        status_update = StatusUpdate(token_usage=result.usage, message_id=result.id)
+        status_update = StatusUpdate(
+            token_usage=result.usage,
+            message_id=result.id,
+            plan_mode=self._plan_mode,
+        )
         if result.usage is not None:
-            status_update.context_usage = self.status.context_usage
+            snap = self.status
+            status_update.context_usage = snap.context_usage
+            status_update.context_tokens = snap.context_tokens
+            status_update.max_context_tokens = snap.max_context_tokens
         wire_send(status_update)
+
+        if self._plan_mode != plan_mode_before_tools:
+            wire_send(StatusUpdate(plan_mode=self._plan_mode))
 
         rejected = any(isinstance(result.return_value, ToolRejectedError) for result in results)
         if rejected:
@@ -434,6 +633,10 @@ class KimiSoul:
         if result.tool_calls:
             return None
         return StepOutcome(stop_reason="no_tool_calls", assistant_message=result.message)
+
+    async def _checkpoint(self) -> None:
+        """Keep a no-op compatibility hook for callers that still patch this method."""
+        return None
 
     def _build_runtime_state(self) -> dict[str, Any]:
         state = dict(self._runtime_state)
@@ -445,6 +648,8 @@ class KimiSoul:
 
     @staticmethod
     def _is_retryable_error(exception: BaseException) -> bool:
+        if getattr(exception, "_kimi_provider_recovery_exhausted", False):
+            return False
         if isinstance(exception, (APIConnectionError, APITimeoutError, APIEmptyResponseError)):
             return True
         return isinstance(exception, APIStatusError) and exception.status_code in (

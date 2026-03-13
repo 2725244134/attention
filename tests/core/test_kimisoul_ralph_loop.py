@@ -18,11 +18,11 @@ from kimi_cli.soul import run_soul
 from kimi_cli.soul.agent import Agent, Runtime
 from kimi_cli.soul.context import Context
 from kimi_cli.soul.kimisoul import KimiSoul
-from kimi_cli.tape import FileTapeStore, TapeService
 from kimi_cli.tools.utils import ToolRejectedError
 from kimi_cli.utils.aioqueue import QueueShutDown
 from kimi_cli.wire import Wire
 from kimi_cli.wire.types import TurnBegin
+from tests.tape_helpers import make_test_context
 
 T = TypeVar("T")
 RALPH_IMAGE_URL = "https://example.com/test.png"
@@ -108,10 +108,12 @@ def _runtime_with_llm(runtime: Runtime, llm: LLM) -> Runtime:
         llm=llm,
         session=runtime.session,
         builtin_args=runtime.builtin_args,
+        denwa_renji=runtime.denwa_renji,
         approval=runtime.approval,
         environment=runtime.environment,
         skills=runtime.skills,
         oauth=runtime.oauth,
+        additional_dirs=runtime.additional_dirs,
     )
 
 
@@ -124,13 +126,7 @@ def _make_soul(
         toolset=toolset,
         runtime=_runtime_with_llm(runtime, llm),
     )
-    context = Context(
-        tape_service=TapeService(
-            store=FileTapeStore(tmp_path / "tapes"),
-            archive_dir=tmp_path / "tape-archives",
-        ),
-        tape_name="history",
-    )
+    context = make_test_context(tmp_path)
     return KimiSoul(agent, context=context), context
 
 

@@ -44,8 +44,11 @@ kimi [OPTIONS] COMMAND [ARGS]
 | 选项 | 简写 | 说明 |
 |------|------|------|
 | `--work-dir PATH` | `-w` | 指定工作目录（默认当前目录） |
+| `--add-dir PATH` | | 添加额外目录到工作区范围，可多次指定 |
 
 工作目录决定了文件操作的根目录。在工作目录内可使用相对路径，操作工作目录外的文件需使用绝对路径。
+
+`--add-dir` 可以将工作目录之外的目录纳入工作区范围，使所有文件工具可以访问该目录中的文件。添加的目录会随会话状态持久化。运行中也可以通过 [`/add-dir`](./slash-commands.md#add-dir) 斜杠命令添加。
 
 ## 会话管理
 
@@ -150,6 +153,8 @@ Thinking 模式需要模型支持。如果不指定，使用上次会话的设�
 | [`kimi acp`](./kimi-acp.md) | 启动多会话 ACP 服务器 |
 | [`kimi mcp`](./kimi-mcp.md) | 管理 MCP 服务器配置 |
 | [`kimi term`](./kimi-term.md) | 启动 Toad 终端 UI |
+| [`kimi export`](#kimi-export) | 导出会话为 ZIP 文件 |
+| [`kimi vis`](./kimi-vis.md) | 启动 Agent Tracing Visualizer（技术预览） |
 | [`kimi web`](./kimi-web.md) | 启动 Web UI 服务器 |
 
 ### `kimi login`
@@ -167,6 +172,43 @@ kimi login
 ```sh
 kimi logout
 ```
+
+### `kimi export`
+
+将指定会话的数据导出为 ZIP 文件。ZIP 中包含会话目录下的所有文件（`context.jsonl`、`wire.jsonl`、`state.json` 等）。
+
+```sh
+kimi export <session_id> [-o <output_path>]
+```
+
+| 参数 / 选项 | 说明 |
+|------|------|
+| `<session_id>` | 要导出的会话 ID |
+| `--output, -o` | 输出 ZIP 文件路径（默认为当前目录下的 `session-<id>.zip`） |
+
+::: info 新增
+新增于 1.20 版本。
+:::
+
+### `kimi vis`
+
+::: warning 注意
+技术预览功能，可能不稳定。
+:::
+
+启动 Agent Tracing Visualizer，通过浏览器查看和分析会话追踪数据。
+
+```sh
+kimi vis [OPTIONS]
+```
+
+| 选项 | 简写 | 说明 |
+|------|------|------|
+| `--port INTEGER` | `-p` | 绑定的端口号（默认：`5495`） |
+| `--open / --no-open` | | 自动打开浏览器（默认：启用） |
+| `--reload` | | 启用自动重载（开发模式） |
+
+详见 [Agent Tracing Visualizer](./kimi-vis.md)。
 
 ### `kimi web`
 

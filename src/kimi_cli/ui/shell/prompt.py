@@ -2,21 +2,20 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import getpass
 import json
 import mimetypes
 import os
 import re
+import shlex
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from enum import Enum
 from hashlib import md5, sha256
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Literal, override
+from typing import Any, Literal, Protocol, override
 
 from kaos.path import KaosPath
 from PIL import Image
@@ -33,8 +32,8 @@ from prompt_toolkit.completion import (
     merge_completers,
 )
 from prompt_toolkit.document import Document
-from prompt_toolkit.filters import has_completions
-from prompt_toolkit.formatted_text import FormattedText
+from prompt_toolkit.filters import Condition, has_completions
+from prompt_toolkit.formatted_text import AnyFormattedText, FormattedText, to_formatted_text
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 from prompt_toolkit.patch_stdout import patch_stdout
@@ -43,9 +42,12 @@ from pydantic import BaseModel, ValidationError
 
 from kimi_cli.llm import ModelCapability
 from kimi_cli.share import get_share_dir
-from kimi_cli.soul import StatusSnapshot
+from kimi_cli.soul import StatusSnapshot, format_context_status
 from kimi_cli.ui.shell.console import console
-from kimi_cli.utils.clipboard import grab_image_from_clipboard, is_clipboard_available
+from kimi_cli.utils.clipboard import (
+    grab_media_from_clipboard,
+    is_clipboard_available,
+)
 from kimi_cli.utils.logging import logger
 from kimi_cli.utils.media_tags import wrap_media_part
 from kimi_cli.utils.slashcmd import SlashCommand
@@ -55,6 +57,7 @@ from kimi_cli.wire.types import ContentPart, ImageURLPart, TextPart
 PROMPT_SYMBOL = "✨"
 PROMPT_SYMBOL_SHELL = "$"
 PROMPT_SYMBOL_THINKING = "💫"
+PROMPT_SYMBOL_PLAN = "📋"
 
 
 class SlashCommandCompleter(Completer):
@@ -449,7 +452,8 @@ class UserInput(BaseModel):
         return bool(self.command)
 
 
-_REFRESH_INTERVAL = 1.0
+_IDLE_REFRESH_INTERVAL = 1.0
+_RUNNING_REFRESH_INTERVAL = 0.1
 
 
 @dataclass(slots=True)
@@ -457,7 +461,17 @@ class _ToastEntry:
     topic: str | None
     """There can be only one toast of each non-None topic in the queue."""
     message: str
-    duration: float
+    expires_at: float
+
+
+class RunningPromptDelegate(Protocol):
+    def render_running_prompt_body(self, columns: int) -> AnyFormattedText: ...
+
+    def running_prompt_placeholder(self) -> AnyFormattedText | None: ...
+
+    def should_handle_running_prompt_key(self, key: str) -> bool: ...
+
+    def handle_running_prompt_key(self, key: str, event: KeyPressEvent) -> None: ...
 
 
 _toast_queues: dict[Literal["left", "right"], deque[_ToastEntry]] = {
@@ -475,8 +489,8 @@ def toast(
     position: Literal["left", "right"] = "left",
 ) -> None:
     queue = _toast_queues[position]
-    duration = max(duration, _REFRESH_INTERVAL)
-    entry = _ToastEntry(topic=topic, message=message, duration=duration)
+    duration = max(duration, _IDLE_REFRESH_INTERVAL)
+    entry = _ToastEntry(topic=topic, message=message, expires_at=time.monotonic() + duration)
     if topic is not None:
         # Remove existing toasts with the same topic
         for existing in list(queue):
@@ -490,9 +504,28 @@ def toast(
 
 def _current_toast(position: Literal["left", "right"] = "left") -> _ToastEntry | None:
     queue = _toast_queues[position]
+    now = time.monotonic()
+    while queue and queue[0].expires_at <= now:
+        queue.popleft()
     if not queue:
         return None
     return queue[0]
+
+
+def _build_toolbar_tips(clipboard_available: bool) -> list[str]:
+    tips = [
+        "ctrl-x: toggle mode",
+        "shift-tab: plan mode",
+        "ctrl-o: editor",
+        "ctrl-j: newline",
+    ]
+    if clipboard_available:
+        tips.append("ctrl-v: paste media")
+    tips.append("@: mention files")
+    return tips
+
+
+_TIP_SEPARATOR = " | "
 
 
 _ATTACHMENT_PLACEHOLDER_RE = re.compile(
@@ -646,18 +679,26 @@ class CustomPromptSession:
         thinking: bool,
         agent_mode_slash_commands: Sequence[SlashCommand[Any]],
         shell_mode_slash_commands: Sequence[SlashCommand[Any]],
+        editor_command_provider: Callable[[], str] = lambda: "",
+        plan_mode_toggle_callback: Callable[[], Awaitable[bool]] | None = None,
     ) -> None:
         history_dir = get_share_dir() / "user-history"
         history_dir.mkdir(parents=True, exist_ok=True)
         work_dir_id = md5(str(KaosPath.cwd()).encode(encoding="utf-8")).hexdigest()
         self._history_file = (history_dir / work_dir_id).with_suffix(".jsonl")
         self._status_provider = status_provider
+        self._editor_command_provider = editor_command_provider
+        self._plan_mode_toggle_callback = plan_mode_toggle_callback
         self._model_capabilities = model_capabilities
         self._model_name = model_name
         self._last_history_content: str | None = None
         self._mode: PromptMode = PromptMode.AGENT
         self._thinking = thinking
         self._attachment_cache = AttachmentCache()
+        self._tip_rotation_index: int = 0
+        self._running_prompt_delegate: RunningPromptDelegate | None = None
+        clipboard_available = is_clipboard_available()
+        self._tips = _build_toolbar_tips(clipboard_available)
 
         history_entries = _load_history_entries(self._history_file)
         history = InMemoryHistory()
@@ -695,10 +736,31 @@ class CustomPromptSession:
 
         @_kb.add("c-x", eager=True)
         def _(event: KeyPressEvent) -> None:
+            if self._running_prompt_delegate is not None:
+                return
             self._mode = self._mode.toggle()
             # Apply mode-specific settings
             self._apply_mode(event)
             # Redraw UI
+            event.app.invalidate()
+
+        @_kb.add("s-tab", eager=True)
+        def _(event: KeyPressEvent) -> None:
+            """Toggle plan mode with Shift+Tab."""
+            if self._running_prompt_delegate is not None:
+                return
+            if self._plan_mode_toggle_callback is not None:
+
+                async def _toggle() -> None:
+                    assert self._plan_mode_toggle_callback is not None
+                    new_state = await self._plan_mode_toggle_callback()
+                    if new_state:
+                        toast("plan mode ON", topic="plan_mode", duration=3.0, immediate=True)
+                    else:
+                        toast("plan mode OFF", topic="plan_mode", duration=3.0, immediate=True)
+                    event.app.invalidate()
+
+                event.app.create_background_task(_toggle())
             event.app.invalidate()
 
         @_kb.add("escape", "enter", eager=True)
@@ -707,13 +769,132 @@ class CustomPromptSession:
             """Insert a newline when Alt-Enter or Ctrl-J is pressed."""
             event.current_buffer.insert_text("\n")
 
-        if is_clipboard_available():
+        @_kb.add("c-o", eager=True)
+        def _(event: KeyPressEvent) -> None:
+            """Open current buffer in external editor."""
+            self._open_in_external_editor(event)
+
+        @_kb.add(
+            "up",
+            eager=True,
+            filter=Condition(lambda: self._should_handle_running_prompt_key("up")),
+        )
+        def _(event: KeyPressEvent) -> None:
+            self._handle_running_prompt_key("up", event)
+
+        @_kb.add(
+            "down",
+            eager=True,
+            filter=Condition(lambda: self._should_handle_running_prompt_key("down")),
+        )
+        def _(event: KeyPressEvent) -> None:
+            self._handle_running_prompt_key("down", event)
+
+        @_kb.add(
+            "left",
+            eager=True,
+            filter=Condition(lambda: self._should_handle_running_prompt_key("left")),
+        )
+        def _(event: KeyPressEvent) -> None:
+            self._handle_running_prompt_key("left", event)
+
+        @_kb.add(
+            "right",
+            eager=True,
+            filter=Condition(lambda: self._should_handle_running_prompt_key("right")),
+        )
+        def _(event: KeyPressEvent) -> None:
+            self._handle_running_prompt_key("right", event)
+
+        @_kb.add(
+            "tab",
+            eager=True,
+            filter=Condition(lambda: self._should_handle_running_prompt_key("tab")),
+        )
+        def _(event: KeyPressEvent) -> None:
+            self._handle_running_prompt_key("tab", event)
+
+        @_kb.add(
+            "enter",
+            eager=True,
+            filter=Condition(lambda: self._should_handle_running_prompt_key("enter")),
+        )
+        def _(event: KeyPressEvent) -> None:
+            self._handle_running_prompt_key("enter", event)
+
+        @_kb.add(
+            "space",
+            eager=True,
+            filter=Condition(lambda: self._should_handle_running_prompt_key("space")),
+        )
+        def _(event: KeyPressEvent) -> None:
+            self._handle_running_prompt_key("space", event)
+
+        @_kb.add(
+            "c-e",
+            eager=True,
+            filter=Condition(lambda: self._should_handle_running_prompt_key("c-e")),
+        )
+        def _(event: KeyPressEvent) -> None:
+            self._handle_running_prompt_key("c-e", event)
+
+        @_kb.add(
+            "escape",
+            eager=True,
+            filter=Condition(lambda: self._should_handle_running_prompt_key("escape")),
+        )
+        def _(event: KeyPressEvent) -> None:
+            self._handle_running_prompt_key("escape", event)
+
+        @_kb.add(
+            "1",
+            eager=True,
+            filter=Condition(lambda: self._should_handle_running_prompt_key("1")),
+        )
+        def _(event: KeyPressEvent) -> None:
+            self._handle_running_prompt_key("1", event)
+
+        @_kb.add(
+            "2",
+            eager=True,
+            filter=Condition(lambda: self._should_handle_running_prompt_key("2")),
+        )
+        def _(event: KeyPressEvent) -> None:
+            self._handle_running_prompt_key("2", event)
+
+        @_kb.add(
+            "3",
+            eager=True,
+            filter=Condition(lambda: self._should_handle_running_prompt_key("3")),
+        )
+        def _(event: KeyPressEvent) -> None:
+            self._handle_running_prompt_key("3", event)
+
+        @_kb.add(
+            "4",
+            eager=True,
+            filter=Condition(lambda: self._should_handle_running_prompt_key("4")),
+        )
+        def _(event: KeyPressEvent) -> None:
+            self._handle_running_prompt_key("4", event)
+
+        @_kb.add(
+            "5",
+            eager=True,
+            filter=Condition(lambda: self._should_handle_running_prompt_key("5")),
+        )
+        def _(event: KeyPressEvent) -> None:
+            self._handle_running_prompt_key("5", event)
+
+        if clipboard_available:
 
             @_kb.add("c-v", eager=True)
             def _(event: KeyPressEvent) -> None:
-                if self._try_paste_image(event):
+                if self._try_paste_media(event):
                     return
                 clipboard_data = event.app.clipboard.get_data()
+                if clipboard_data is None:  # type: ignore[reportUnnecessaryComparison]
+                    return
                 event.current_buffer.paste_clipboard_data(clipboard_data)
 
             clipboard = PyperclipClipboard()
@@ -729,8 +910,15 @@ class CustomPromptSession:
             clipboard=clipboard,
             history=history,
             bottom_toolbar=self._render_bottom_toolbar,
-            style=Style.from_dict({"bottom-toolbar": "noreverse"}),
+            style=Style.from_dict(
+                {
+                    "bottom-toolbar": "noreverse",
+                    "running-prompt-placeholder": "fg:#7c8594 italic",
+                    "running-prompt-separator": "fg:#4a5568",
+                }
+            ),
         )
+        self._apply_mode()
 
         # Allow completion to be triggered when the text is changed,
         # such as when backspace is used to delete text.
@@ -742,10 +930,33 @@ class CustomPromptSession:
         self._status_refresh_task: asyncio.Task[None] | None = None
 
     def _render_message(self) -> FormattedText:
-        symbol = PROMPT_SYMBOL if self._mode == PromptMode.AGENT else PROMPT_SYMBOL_SHELL
-        if self._mode == PromptMode.AGENT and self._thinking:
-            symbol = PROMPT_SYMBOL_THINKING
-        return FormattedText([("bold", f"{getpass.getuser()}@{KaosPath.cwd().name}{symbol} ")])
+        if self._mode == PromptMode.SHELL:
+            return FormattedText([("bold", f"{PROMPT_SYMBOL_SHELL} ")])
+        return self._render_agent_prompt_message()
+
+    def _open_in_external_editor(self, event: KeyPressEvent) -> None:
+        """Open the current buffer content in an external editor."""
+        from prompt_toolkit.application.run_in_terminal import run_in_terminal
+
+        from kimi_cli.utils.editor import edit_text_in_editor, get_editor_command
+
+        configured = self._editor_command_provider()
+
+        if get_editor_command(configured) is None:
+            toast("No editor found. Set $VISUAL/$EDITOR or run /editor.")
+            return
+
+        buff = event.current_buffer
+        original_text = buff.text
+
+        async def _run_editor() -> None:
+            result = await run_in_terminal(
+                lambda: edit_text_in_editor(original_text, configured), in_executor=True
+            )
+            if result is not None:
+                buff.document = Document(text=result, cursor_position=len(result))
+
+        event.app.create_background_task(_run_editor())
 
     def _apply_mode(self, event: KeyPressEvent | None = None) -> None:
         # Apply mode to the active buffer (not the PromptSession itself)
@@ -760,12 +971,62 @@ class CustomPromptSession:
         else:
             if buff is not None:
                 buff.completer = self._agent_mode_completer
+        self._sync_erase_when_done()
+
+    def _sync_erase_when_done(self) -> None:
+        app = getattr(self._session, "app", None)
+        if app is not None:
+            app.erase_when_done = self._mode == PromptMode.AGENT
+
+    def _should_handle_running_prompt_key(self, key: str) -> bool:
+        running_prompt = getattr(self, "_running_prompt_delegate", None)
+        return running_prompt is not None and running_prompt.should_handle_running_prompt_key(key)
+
+    def _handle_running_prompt_key(self, key: str, event: KeyPressEvent) -> None:
+        running_prompt = self._running_prompt_delegate
+        if running_prompt is None:
+            return
+        running_prompt.handle_running_prompt_key(key, event)
+        event.app.invalidate()
+
+    def invalidate(self) -> None:
+        app = get_app_or_none()
+        if app is not None:
+            app.invalidate()
+
+    def _render_agent_prompt_message(self) -> FormattedText:
+        app = get_app_or_none()
+        columns = app.output.get_size().columns if app is not None else 80
+        fragments: FormattedText = FormattedText()
+        body = self._render_agent_prompt_body(columns)
+        if body:
+            fragments.extend(body)
+            if not body[-1][1].endswith("\n"):
+                fragments.append(("", "\n"))
+        fragments.append(("", "\n"))
+        fragments.append(("class:running-prompt-separator", "─" * max(0, columns)))
+        fragments.append(("", "\n"))
+        fragments.extend(self._render_agent_prompt_label())
+        return fragments
+
+    def _render_agent_prompt_body(self, columns: int) -> FormattedText:
+        running_prompt = self._running_prompt_delegate
+        if running_prompt is None:
+            return FormattedText([])
+        return to_formatted_text(running_prompt.render_running_prompt_body(columns))
+
+    def _render_agent_prompt_label(self) -> FormattedText:
+        status = self._status_provider()
+        if status.plan_mode:
+            return FormattedText([("fg:#00aaff", f"{PROMPT_SYMBOL_PLAN} ")])
+        symbol = PROMPT_SYMBOL_THINKING if self._thinking else PROMPT_SYMBOL
+        return FormattedText([("", f"{symbol} ")])
 
     def __enter__(self) -> CustomPromptSession:
         if self._status_refresh_task is not None and not self._status_refresh_task.done():
             return self
 
-        async def _refresh(interval: float) -> None:
+        async def _refresh() -> None:
             try:
                 while True:
                     app = get_app_or_none()
@@ -779,12 +1040,17 @@ class CustomPromptSession:
                         self._status_refresh_task = None
                         break
 
+                    interval = (
+                        _RUNNING_REFRESH_INTERVAL
+                        if self._running_prompt_delegate is not None
+                        else _IDLE_REFRESH_INTERVAL
+                    )
                     await asyncio.sleep(interval)
             except asyncio.CancelledError:
                 # graceful exit
                 pass
 
-        self._status_refresh_task = asyncio.create_task(_refresh(_REFRESH_INTERVAL))
+        self._status_refresh_task = asyncio.create_task(_refresh())
         return self
 
     def __exit__(self, *_) -> None:
@@ -792,39 +1058,84 @@ class CustomPromptSession:
             self._status_refresh_task.cancel()
         self._status_refresh_task = None
 
-    def _try_paste_image(self, event: KeyPressEvent) -> bool:
-        """Try to paste an image from the clipboard. Return True if successful."""
-        image = grab_image_from_clipboard()
-        if image is None:
+    def _try_paste_media(self, event: KeyPressEvent) -> bool:
+        """Try to paste media from the clipboard.
+
+        Reads the clipboard once and handles all detected content:
+        non-image files (videos, PDFs, etc.) are inserted as paths,
+        image files are cached and inserted as placeholders.
+        Returns True if any media was detected.
+        """
+        result = grab_media_from_clipboard()
+        if result is None:
             return False
 
-        if "image_in" not in self._model_capabilities:
-            console.print("[yellow]Image input is not supported by the selected LLM model[/yellow]")
-            return False
+        parts: list[str] = []
 
-        cached = self._attachment_cache.store_image(image)
-        if cached is None:
-            return False
-        logger.debug(
-            "Pasted image from clipboard: {attachment_id}, {image_size}",
-            attachment_id=cached.attachment_id,
-            image_size=image.size,
-        )
+        # 1. Insert file paths (videos, PDFs, etc.)
+        if result.file_paths:
+            logger.debug("Pasted {count} file path(s) from clipboard", count=len(result.file_paths))
+            for p in result.file_paths:
+                text = str(p)
+                if self._mode == PromptMode.SHELL:
+                    text = shlex.quote(text)
+                parts.append(text)
 
-        placeholder = f"[image:{cached.attachment_id},{image.width}x{image.height}]"
-        event.current_buffer.insert_text(placeholder)
+        # 2. Insert images via cache.
+        if result.images:
+            if "image_in" not in self._model_capabilities:
+                console.print(
+                    "[yellow]Image input is not supported by the selected LLM model[/yellow]"
+                )
+            else:
+                for image in result.images:
+                    cached = self._attachment_cache.store_image(image)
+                    if cached is None:
+                        continue
+                    logger.debug(
+                        "Pasted image from clipboard: {attachment_id}, {image_size}",
+                        attachment_id=cached.attachment_id,
+                        image_size=image.size,
+                    )
+                    parts.append(f"[image:{cached.attachment_id},{image.width}x{image.height}]")
+
+        if parts:
+            event.current_buffer.insert_text(" ".join(parts))
         event.app.invalidate()
-        return True
+        return bool(parts)
 
     async def prompt(self) -> UserInput:
+        return await self._prompt_once(append_history=True)
+
+    async def prompt_steer(self, delegate: RunningPromptDelegate) -> UserInput:
+        previous_mode = self._mode
+        self._running_prompt_delegate = delegate
+        self._mode = PromptMode.AGENT
+        self._apply_mode()
+        self.invalidate()
+        try:
+            return await self._prompt_once(append_history=False)
+        finally:
+            self._mode = previous_mode
+            self._running_prompt_delegate = None
+            self._apply_mode()
+            self.invalidate()
+
+    async def _prompt_once(self, *, append_history: bool) -> UserInput:
+        placeholder = None
+        if self._running_prompt_delegate is not None:
+            placeholder = self._running_prompt_delegate.running_prompt_placeholder()
         with patch_stdout(raw=True):
-            command = str(await self._session.prompt_async()).strip()
+            command = str(await self._session.prompt_async(placeholder=placeholder)).strip()
             command = command.replace("\x00", "")  # just in case null bytes are somehow inserted
             # Sanitize UTF-16 surrogates that may come from Windows clipboard
             command = _sanitize_surrogates(command)
-        self._append_history_entry(command)
+        if append_history:
+            self._append_history_entry(command)
+        self._tip_rotation_index += 1
+        return self._build_user_input(command)
 
-        # Parse rich content parts
+    def _build_user_input(self, command: str) -> UserInput:
         content: list[ContentPart] = []
         remaining_command = command
         while match := _ATTACHMENT_PLACEHOLDER_RE.search(remaining_command):
@@ -883,9 +1194,8 @@ class CustomPromptSession:
 
         fragments: list[tuple[str, str]] = []
 
-        now_text = datetime.now().strftime("%H:%M")
-        fragments.extend([("", now_text), ("", " " * 2)])
-        columns -= len(now_text) + 2
+        fragments.append(("fg:#4d4d4d", "─" * columns))
+        fragments.append(("", "\n"))
 
         mode = str(self._mode).lower()
         if self._mode == PromptMode.AGENT:
@@ -900,6 +1210,9 @@ class CustomPromptSession:
         if status.yolo_enabled:
             fragments.extend([("bold fg:#ffff00", "yolo"), ("", " " * 2)])
             columns -= len("yolo") + 2
+        if status.plan_mode:
+            fragments.extend([("bold fg:#00aaff", "plan"), ("", " " * 2)])
+            columns -= len("plan") + 2
         fragments.extend([("", f"{mode}"), ("", " " * 2)])
         columns -= len(mode) + 2
         right_text = self._render_right_span(status)
@@ -908,14 +1221,28 @@ class CustomPromptSession:
         if current_toast_left is not None:
             fragments.extend([("", current_toast_left.message), ("", " " * 2)])
             columns -= len(current_toast_left.message) + 2
-            current_toast_left.duration -= _REFRESH_INTERVAL
-            if current_toast_left.duration <= 0.0:
-                _toast_queues["left"].popleft()
         else:
-            shortcuts = "ctrl-x: toggle mode"
-            if columns - len(right_text) > len(shortcuts) + 2:
-                fragments.extend([("", shortcuts), ("", " " * 2)])
-                columns -= len(shortcuts) + 2
+            # Reserve space for right_text, two trailing spaces after tips, and
+            # at least one space of padding before right_text.
+            available = columns - len(right_text) - 3
+            full_text = _TIP_SEPARATOR.join(self._tips)
+            if len(full_text) <= available:
+                tip_text: str | None = full_text
+            else:
+                n = len(self._tips)
+                offset = self._tip_rotation_index % n
+                rotated = self._tips[offset:] + self._tips[:offset]
+                selected: list[str] = []
+                total_len = 0
+                for tip in rotated:
+                    needed = len(tip) + (len(_TIP_SEPARATOR) if selected else 0)
+                    if total_len + needed <= available:
+                        selected.append(tip)
+                        total_len += needed
+                tip_text = _TIP_SEPARATOR.join(selected) if selected else None
+            if tip_text:
+                fragments.extend([("", tip_text), ("", " " * 2)])
+                columns -= len(tip_text) + 2
 
         padding = max(1, columns - len(right_text))
         fragments.append(("", " " * padding))
@@ -927,10 +1254,9 @@ class CustomPromptSession:
     def _render_right_span(status: StatusSnapshot) -> str:
         current_toast = _current_toast("right")
         if current_toast is None:
-            bounded = max(0.0, min(status.context_usage, 1.0))
-            return f"context: {bounded:.1%}"
-
-        current_toast.duration -= _REFRESH_INTERVAL
-        if current_toast.duration <= 0.0:
-            _toast_queues["right"].popleft()
+            return format_context_status(
+                status.context_usage,
+                status.context_tokens,
+                status.max_context_tokens,
+            )
         return current_toast.message

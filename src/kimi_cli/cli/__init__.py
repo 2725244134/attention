@@ -12,8 +12,10 @@ from kimi_cli.constant import VERSION
 from kimi_cli.session import SessionSource
 
 from .channel import cli as channel_cli
+from .export import cli as export_cli
 from .info import cli as info_cli
 from .mcp import cli as mcp_cli
+from .vis import cli as vis_cli
 from .web import cli as web_cli
 
 if TYPE_CHECKING:
@@ -134,6 +136,20 @@ def kimi(
             readable=True,
             writable=True,
             help="Working directory for the agent. Default: current directory.",
+        ),
+    ] = None,
+    local_add_dirs: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--add-dir",
+            exists=True,
+            file_okay=False,
+            dir_okay=True,
+            readable=True,
+            help=(
+                "Add an additional directory to the workspace scope. "
+                "Can be specified multiple times."
+            ),
         ),
     ] = None,
     session_id: Annotated[
@@ -516,6 +532,26 @@ def kimi(
         else:
             logger.info("Using default session: {session_id}", session_id=session.id)
 
+        if local_add_dirs:
+            from kimi_cli.utils.path import is_within_directory
+
+            canonical_work_dir = work_dir.canonical()
+            changed = False
+            for d in local_add_dirs:
+                dir_path = KaosPath.unsafe_from_local_path(d).canonical()
+                dir_str = str(dir_path)
+                if is_within_directory(dir_path, canonical_work_dir):
+                    logger.info(
+                        "Skipping --add-dir {dir}: already within working directory",
+                        dir=dir_str,
+                    )
+                    continue
+                if dir_str not in session.state.additional_dirs:
+                    session.state.additional_dirs.append(dir_str)
+                    changed = True
+            if changed:
+                session.save_state()
+
         instance = await KimiCLI.create(
             session,
             config=config,
@@ -793,8 +829,10 @@ def web_worker(session_id: str) -> None:
 
 
 cli.add_typer(mcp_cli, name="mcp")
+cli.add_typer(vis_cli, name="vis")
 cli.add_typer(web_cli, name="web")
 cli.add_typer(channel_cli, name="channel")
+cli.add_typer(export_cli, name="export")
 
 
 if __name__ == "__main__":

@@ -130,6 +130,7 @@ export type StatusUpdateEvent = {
     context_usage: number | null;
     token_usage?: TokenUsage | null;
     message_id?: string;
+    plan_mode?: boolean | null;
   };
 };
 
@@ -150,6 +151,16 @@ export type CompactionBeginEvent = {
 
 export type CompactionEndEvent = {
   type: "CompactionEnd";
+  payload?: Record<string, never>;
+};
+
+export type MCPLoadingBeginEvent = {
+  type: "MCPLoadingBegin";
+  payload?: Record<string, never>;
+};
+
+export type MCPLoadingEndEvent = {
+  type: "MCPLoadingEnd";
   payload?: Record<string, never>;
 };
 
@@ -177,6 +188,30 @@ export type ApprovalResponseDecision =
   | "approve_for_session"
   | "reject";
 
+export type QuestionOption = {
+  label: string;
+  description: string;
+};
+
+export type QuestionItem = {
+  question: string;
+  header: string;
+  options: QuestionOption[];
+  multi_select: boolean;
+  body?: string;
+  other_label?: string;
+  other_description?: string;
+};
+
+export type QuestionRequestEvent = {
+  type: "QuestionRequest";
+  payload: {
+    id: string;
+    tool_call_id: string;
+    questions: QuestionItem[];
+  };
+};
+
 /**
  * A SubagentEvent wraps an inner event produced by a subagent (Task tool).
  * The inner `event` field is a {type, payload} envelope that may itself be
@@ -187,6 +222,13 @@ export type SubagentEventWire = {
   payload: {
     task_tool_call_id: string;
     event: { type: string; payload: unknown };
+  };
+};
+
+export type SteerInputEvent = {
+  type: "SteerInput";
+  payload: {
+    user_input: string | ContentPart[];
   };
 };
 
@@ -203,9 +245,13 @@ export type WireEvent =
   | SessionNoticeEvent
   | CompactionBeginEvent
   | CompactionEndEvent
+  | MCPLoadingBeginEvent
+  | MCPLoadingEndEvent
   | ApprovalRequestEvent
   | ApprovalRequestResolvedEvent
-  | SubagentEventWire;
+  | QuestionRequestEvent
+  | SubagentEventWire
+  | SteerInputEvent;
 
 // Parsed wire message
 export type WireMessage = {

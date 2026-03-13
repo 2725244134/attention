@@ -14,6 +14,7 @@ from kaos.path import KaosPath
 from kosong.message import Message
 
 from kimi_cli.metadata import Metadata, WorkDirMeta, load_metadata, save_metadata
+from kimi_cli.session_state import SessionState, load_session_state, save_session_state
 from kimi_cli.tape import get_tapes_dir, session_tape_name
 from kimi_cli.utils.logging import logger
 from kimi_cli.wire.file import WireFile
@@ -44,6 +45,8 @@ class Session:
     """The stable tape name for this session."""
     wire_file: WireFile
     """The wire message log file wrapper."""
+    state: SessionState
+    """Persisted session state (approval and dynamic agent data)."""
 
     # refreshable metadata
     title: str
@@ -71,6 +74,10 @@ class Session:
             await asyncio.to_thread(self.context_file.unlink, True)
         if session_dir.exists():
             await asyncio.to_thread(shutil.rmtree, session_dir, True)
+
+    def save_state(self) -> None:
+        """Persist the session state to disk."""
+        save_session_state(self.state, self.dir)
 
     async def refresh(self) -> None:
         self.title = f"Untitled ({self.id})"
@@ -124,6 +131,11 @@ class Session:
         }
 
     @staticmethod
+    def _is_legacy_context_metadata_record(record: dict[object, object]) -> bool:
+        role = record.get("role")
+        return role in {"_system_prompt", "_checkpoint", "_usage"}
+
+    @staticmethod
     def _has_meaningful_tape_history(context_file: Path) -> bool:
         try:
             with context_file.open(encoding="utf-8") as f:
@@ -142,8 +154,10 @@ class Session:
 
                     if not isinstance(record, dict):
                         return True
-                    if Session._is_bootstrap_anchor_record(record) or Session._is_bootstrap_handoff_record(
-                        record
+                    if (
+                        Session._is_bootstrap_anchor_record(record)
+                        or Session._is_bootstrap_handoff_record(record)
+                        or Session._is_legacy_context_metadata_record(record)
                     ):
                         continue
                     return True
@@ -192,6 +206,7 @@ class Session:
             context_file=context_file,
             tape_name=tape_name,
             wire_file=WireFile(path=session_dir / "wire.jsonl"),
+            state=load_session_state(session_dir),
             title="",
             updated_at=0.0,
         )

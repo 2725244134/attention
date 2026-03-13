@@ -29,6 +29,10 @@ _current_dmail = ContextVar[DMail | None]("current_dmail", default=None)
 class DenwaRenji:
     """Bind and expose the active tape context for the current tool call."""
 
+    def set_n_checkpoints(self, _n: int) -> None:
+        """Keep a no-op compatibility hook for callers that still patch this method."""
+        return None
+
     def current_dmail(self) -> DMail | None:
         return _current_dmail.get()
 

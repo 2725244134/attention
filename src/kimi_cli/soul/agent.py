@@ -19,7 +19,8 @@ from kimi_cli.exception import MCPConfigError, SystemPromptTemplateError
 from kimi_cli.llm import LLM
 from kimi_cli.session import Session
 from kimi_cli.skill import Skill, discover_skills_from_roots, index_skills, resolve_skills_roots
-from kimi_cli.soul.approval import Approval
+from kimi_cli.soul.approval import Approval, ApprovalState
+from kimi_cli.soul.denwarenji import DenwaRenji
 from kimi_cli.soul.toolset import KimiToolset
 from kimi_cli.utils.environment import Environment
 from kimi_cli.utils.logging import logger
@@ -43,6 +44,8 @@ class BuiltinSystemPromptArgs:
     """The content of AGENTS.md."""
     KIMI_SKILLS: str
     """Formatted information about available skills."""
+    KIMI_ADDITIONAL_DIRS_INFO: str
+    """Formatted information about additional directories in the workspace."""
 
 
 async def load_agents_md(work_dir: KaosPath) -> str | None:
@@ -67,9 +70,12 @@ class Runtime:
     llm: LLM | None  # we do not freeze the `Runtime` dataclass because LLM can be changed
     session: Session
     builtin_args: BuiltinSystemPromptArgs
+    denwa_renji: DenwaRenji
     approval: Approval
     environment: Environment
     skills: dict[str, Skill]
+    additional_dirs: list[KaosPath]
+
     @staticmethod
     async def create(
         config: Config,
@@ -85,7 +91,6 @@ class Runtime:
             Environment.detect(),
         )
 
-        # Discover and format skills
         skills_roots = await resolve_skills_roots(session.work_dir, skills_dir_override=skills_dir)
         skills = await discover_skills_from_roots(skills_roots)
         skills_by_name = index_skills(skills)
@@ -99,6 +104,52 @@ class Runtime:
             for skill in skills
         )
 
+        additional_dirs: list[KaosPath] = []
+        pruned = False
+        valid_dir_strs: list[str] = []
+        for dir_str in session.state.additional_dirs:
+            d = KaosPath(dir_str).canonical()
+            if await d.is_dir():
+                additional_dirs.append(d)
+                valid_dir_strs.append(dir_str)
+            else:
+                logger.warning(
+                    "Additional directory no longer exists, removing from state: {dir}",
+                    dir=dir_str,
+                )
+                pruned = True
+        if pruned:
+            session.state.additional_dirs = valid_dir_strs
+            session.save_state()
+
+        additional_dirs_info = ""
+        if additional_dirs:
+            parts: list[str] = []
+            for d in additional_dirs:
+                try:
+                    dir_ls = await list_directory(d)
+                except OSError:
+                    logger.warning(
+                        "Cannot list additional directory, skipping listing: {dir}", dir=d
+                    )
+                    dir_ls = "[directory not readable]"
+                parts.append(f"### `{d}`\n\n```\n{dir_ls}\n```")
+            additional_dirs_info = "\n\n".join(parts)
+
+        effective_yolo = yolo or session.state.approval.yolo
+        saved_actions = set(session.state.approval.auto_approve_actions)
+
+        def _on_approval_change() -> None:
+            session.state.approval.yolo = approval_state.yolo
+            session.state.approval.auto_approve_actions = set(approval_state.auto_approve_actions)
+            session.save_state()
+
+        approval_state = ApprovalState(
+            yolo=effective_yolo,
+            auto_approve_actions=saved_actions,
+            on_change=_on_approval_change,
+        )
+
         return Runtime(
             config=config,
             oauth=oauth,
@@ -110,12 +161,14 @@ class Runtime:
                 KIMI_WORK_DIR_LS=ls_output,
                 KIMI_AGENTS_MD=agents_md or "",
                 KIMI_SKILLS=skills_formatted or "No skills found.",
+                KIMI_ADDITIONAL_DIRS_INFO=additional_dirs_info,
             ),
-            approval=Approval(yolo=yolo),
+            denwa_renji=DenwaRenji(),
+            approval=Approval(state=approval_state),
             environment=environment,
             skills=skills_by_name,
+            additional_dirs=additional_dirs,
         )
-
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Agent:
@@ -159,10 +212,10 @@ async def load_agent(
     tool_deps = {
         KimiToolset: toolset,
         Runtime: runtime,
-        # TODO: remove all the following dependencies and use Runtime instead
         Config: runtime.config,
         BuiltinSystemPromptArgs: runtime.builtin_args,
         Session: runtime.session,
+        DenwaRenji: runtime.denwa_renji,
         Approval: runtime.approval,
         Environment: runtime.environment,
     }

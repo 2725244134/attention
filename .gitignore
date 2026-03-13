@@ -24,6 +24,9 @@ src/kimi_cli/deps/tmp
 # Web build artifacts
 src/kimi_cli/web/static/assets/
 
+# Vis build artifacts
+src/kimi_cli/vis/static/
+
 # Generated reports
 tests_ai/report.json
 
@@ -40,9 +43,10 @@ target/
 node_modules/
 static/
 .memo/
-
 # opensrc - source code for packages
 opensrc/
 
 # Test config files (may contain secrets)
 test_config.toml
+.entire
+.claude

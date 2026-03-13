@@ -17,6 +17,7 @@ from kimi_cli.wire import Wire
 from kimi_cli.wire.types import (
     ApprovalRequest,
     ApprovalResponse,
+    QuestionRequest,
     SubagentEvent,
     ToolCallRequest,
     WireMessage,
@@ -165,8 +166,11 @@ class Task(CallableTool2[Params]):
         agent = self._current_agent(dmail)
 
         def _super_wire_send(msg: WireMessage) -> None:
-            if isinstance(msg, ApprovalRequest | ApprovalResponse | ToolCallRequest):
-                # Requests should stay at the root wire level.
+            if isinstance(
+                msg,
+                ApprovalRequest | ApprovalResponse | ToolCallRequest | QuestionRequest,
+            ):
+                # Requests (and their resolution signals) should stay at the root wire level.
                 super_wire.soul_side.send(msg)
                 return
 

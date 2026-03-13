@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from kimi_cli.metadata import WorkDirMeta, load_metadata
 from kimi_cli.session import Session as KimiCLISession
+from kimi_cli.session_state import load_session_state
 from kimi_cli.tape import get_tapes_dir, session_tape_name
 from kimi_cli.web.models import Session
 from kimi_cli.wire.file import WireFile
@@ -245,6 +246,7 @@ def _build_kimi_session(entry: SessionIndexEntry) -> KimiCLISession:
         context_file=entry.context_file,
         tape_name=session_tape_name(session_id, Path(entry.work_dir)),
         wire_file=WireFile(entry.session_dir / "wire.jsonl"),
+        state=load_session_state(entry.session_dir),
         title=entry.title,
         updated_at=entry.last_updated.timestamp(),
     )

@@ -25,7 +25,11 @@ from kimi_cli.wire.types import (
     CompactionBegin,
     CompactionEnd,
     ContentPart,
+    MCPLoadingBegin,
+    MCPLoadingEnd,
+    QuestionRequest,
     StatusUpdate,
+    SteerInput,
     StepBegin,
     StepInterrupted,
     SubagentEvent,
@@ -147,6 +151,8 @@ class ACPSession:
                 match msg:
                     case TurnBegin():
                         pass
+                    case SteerInput():
+                        pass
                     case TurnEnd():
                         pass
                     case StepBegin():
@@ -156,6 +162,10 @@ class ACPSession:
                     case CompactionBegin():
                         pass
                     case CompactionEnd():
+                        pass
+                    case MCPLoadingBegin():
+                        pass
+                    case MCPLoadingEnd():
                         pass
                     case StatusUpdate():
                         pass
@@ -180,6 +190,11 @@ class ACPSession:
                         await self._handle_approval_request(msg)
                     case ToolCallRequest():
                         logger.warning("Unexpected ToolCallRequest in ACP session: {msg}", msg=msg)
+                    case QuestionRequest():
+                        logger.warning(
+                            "QuestionRequest is unsupported in ACP session; resolving empty answer."
+                        )
+                        msg.resolve({})
         except LLMNotSet as e:
             logger.exception("LLM not set:")
             raise acp.RequestError.auth_required() from e

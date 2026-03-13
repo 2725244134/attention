@@ -21,8 +21,10 @@ from kimi_cli.config import Config, MoonshotSearchConfig, get_default_config
 from kimi_cli.llm import ALL_MODEL_CAPABILITIES, LLM
 from kimi_cli.metadata import WorkDirMeta
 from kimi_cli.session import Session
+from kimi_cli.session_state import SessionState
 from kimi_cli.soul.agent import BuiltinSystemPromptArgs, Runtime
 from kimi_cli.soul.approval import Approval
+from kimi_cli.soul.denwarenji import DenwaRenji
 from kimi_cli.soul.toolset import KimiToolset
 from kimi_cli.tape import session_tape_name
 from kimi_cli.tools.file.glob import Glob
@@ -93,6 +95,7 @@ def builtin_args(temp_work_dir: KaosPath) -> BuiltinSystemPromptArgs:
         KIMI_WORK_DIR_LS="Test ls content",
         KIMI_AGENTS_MD="Test agents content",
         KIMI_SKILLS="No skills found.",
+        KIMI_ADDITIONAL_DIRS_INFO="",
     )
 
 
@@ -107,6 +110,7 @@ def session(temp_work_dir: KaosPath, temp_share_dir: Path) -> Session:
         context_file=temp_share_dir / "tapes" / f"{tape_name}.jsonl",
         tape_name=tape_name,
         wire_file=WireFile(path=temp_share_dir / "wire.jsonl"),
+        state=SessionState(),
         title="Test Session",
         updated_at=0.0,
     )
@@ -154,10 +158,12 @@ def runtime(
         llm=llm,
         builtin_args=builtin_args,
         session=session,
+        denwa_renji=DenwaRenji(),
         approval=approval,
         environment=environment,
         skills={},
         oauth=OAuthManager(config),
+        additional_dirs=[],
     )
     return rt
 
@@ -220,9 +226,9 @@ def read_media_file_tool(runtime: Runtime) -> ReadMediaFile:
 
 
 @pytest.fixture
-def glob_tool(builtin_args: BuiltinSystemPromptArgs) -> Glob:
+def glob_tool(runtime: Runtime) -> Glob:
     """Create a Glob tool instance."""
-    return Glob(builtin_args)
+    return Glob(runtime)
 
 
 @pytest.fixture
@@ -233,20 +239,20 @@ def grep_tool() -> Grep:
 
 @pytest.fixture
 def write_file_tool(
-    builtin_args: BuiltinSystemPromptArgs, approval: Approval
+    runtime: Runtime, approval: Approval
 ) -> Generator[WriteFile]:
     """Create a WriteFile tool instance."""
     with tool_call_context("WriteFile"):
-        yield WriteFile(builtin_args, approval)
+        yield WriteFile(runtime, approval)
 
 
 @pytest.fixture
 def str_replace_file_tool(
-    builtin_args: BuiltinSystemPromptArgs, approval: Approval
+    runtime: Runtime, approval: Approval
 ) -> Generator[StrReplaceFile]:
     """Create a StrReplaceFile tool instance."""
     with tool_call_context("StrReplaceFile"):
-        yield StrReplaceFile(builtin_args, approval)
+        yield StrReplaceFile(runtime, approval)
 
 
 @pytest.fixture

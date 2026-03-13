@@ -44,8 +44,11 @@ kimi [OPTIONS] COMMAND [ARGS]
 | Option | Short | Description |
 |--------|-------|-------------|
 | `--work-dir PATH` | `-w` | Specify working directory (default current directory) |
+| `--add-dir PATH` | | Add an additional directory to the workspace scope, can be specified multiple times |
 
 The working directory determines the root directory for file operations. Relative paths work within the working directory; absolute paths are required to access files outside it.
+
+`--add-dir` expands the workspace scope to include directories outside the working directory, making all file tools able to access files in those directories. Added directories are persisted with the session state. You can also add directories at runtime via the [`/add-dir`](./slash-commands.md#add-dir) slash command.
 
 ## Session management
 
@@ -150,6 +153,8 @@ When not specified, Kimi Code CLI automatically discovers user-level and project
 | [`kimi acp`](./kimi-acp.md) | Start multi-session ACP server |
 | [`kimi mcp`](./kimi-mcp.md) | Manage MCP server configuration |
 | [`kimi term`](./kimi-term.md) | Launch the Toad terminal UI |
+| [`kimi export`](#kimi-export) | Export a session as a ZIP file |
+| [`kimi vis`](./kimi-vis.md) | Launch the Agent Tracing Visualizer (Technical Preview) |
 | [`kimi web`](./kimi-web.md) | Start the Web UI server |
 
 ### `kimi login`
@@ -167,6 +172,43 @@ Log out from your Kimi account. This clears stored OAuth credentials and removes
 ```sh
 kimi logout
 ```
+
+### `kimi export`
+
+Export the data of a specified session as a ZIP file. The ZIP contains all files in the session directory (`context.jsonl`, `wire.jsonl`, `state.json`, etc.).
+
+```sh
+kimi export <session_id> [-o <output_path>]
+```
+
+| Argument / Option | Description |
+|--------|-------------|
+| `<session_id>` | Session ID to export |
+| `--output, -o` | Output ZIP file path (defaults to `session-<id>.zip` in the current directory) |
+
+::: info Added
+Added in version 1.20.
+:::
+
+### `kimi vis`
+
+::: warning Note
+Technical Preview feature, may be unstable.
+:::
+
+Launch the Agent Tracing Visualizer to view and analyze session traces in a browser.
+
+```sh
+kimi vis [OPTIONS]
+```
+
+| Option | Short | Description |
+|--------|-------|-------------|
+| `--port INTEGER` | `-p` | Port number to bind to (default: `5495`) |
+| `--open / --no-open` | | Automatically open browser (default: enabled) |
+| `--reload` | | Enable auto-reload (development mode) |
+
+See [Agent Tracing Visualizer](./kimi-vis.md) for details.
 
 ### `kimi web`
 

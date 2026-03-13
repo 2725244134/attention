@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+import shutil
 from typing import TYPE_CHECKING, Any
 
 from prompt_toolkit.shortcuts.choice_input import ChoiceInput
@@ -37,6 +38,9 @@ def _ensure_kimi_soul(app: Shell) -> KimiSoul | None:
         console.print("[red]KimiSoul required[/red]")
         return None
     return app.soul
+
+
+ensure_kimi_soul = _ensure_kimi_soul
 
 
 @registry.command(aliases=["quit"])
@@ -256,6 +260,50 @@ async def model(app: Shell, args: str):
         "Reloading...[/green]"
     )
     raise Reload(session_id=soul.runtime.session.id)
+
+
+@registry.command
+def editor(app: Shell, args: str):
+    """Set the default external editor."""
+    soul = _ensure_kimi_soul(app)
+    if soul is None:
+        return
+
+    editor_name = args.strip()
+    if not editor_name:
+        console.print("[yellow]Usage: /editor <binary>[/yellow]")
+        return
+    if shutil.which(editor_name) is None:
+        console.print(f"[red]Editor not found: {editor_name}[/red]")
+        return
+
+    config_path = soul.runtime.config.source_file
+    if config_path is None:
+        console.print(
+            "[yellow]Cannot persist /editor when using inline --config or --config-file.[/yellow]"
+        )
+        return
+
+    config_for_save = load_config(config_path)
+    config_for_save.default_editor = editor_name
+    save_config(config_for_save, config_path)
+    soul.runtime.config.default_editor = editor_name
+
+
+@registry.command
+async def new(app: Shell, args: str):
+    """Start a new session"""
+    del args
+    soul = _ensure_kimi_soul(app)
+    if soul is None:
+        return
+
+    current_session = soul.runtime.session
+    if current_session.is_empty():
+        await current_session.delete()
+
+    new_session = await Session.create(current_session.work_dir)
+    raise Reload(session_id=new_session.id)
 
 
 @registry.command(aliases=["release-notes"])
