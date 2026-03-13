@@ -1,7 +1,7 @@
 from collections.abc import AsyncIterator, Sequence
 from typing import Literal, Protocol, Self, runtime_checkable
 
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 
 from kosong.message import ContentPart, Message, ToolCall, ToolCallPart
 from kosong.tooling import Tool
@@ -103,15 +103,17 @@ class TokenUsage(BaseModel):
     input_cache_creation: int = 0
     """Input tokens used for cache creation. For now, only Anthropic API supports this."""
 
-    @property
-    def total(self) -> int:
-        """Total tokens used, including input and output tokens."""
-        return self.input + self.output
-
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def input(self) -> int:
         """Total input tokens, including cached and uncached tokens."""
         return self.input_other + self.input_cache_read + self.input_cache_creation
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def total(self) -> int:
+        """Total tokens used, including input and output tokens."""
+        return self.input + self.output
 
 
 type ThinkingEffort = Literal["off", "low", "medium", "high"]

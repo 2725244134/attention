@@ -159,9 +159,21 @@ class TapeService:
                 continue
             with contextlib.suppress(AttributeError, TypeError):
                 usage = entry.payload.get("data", {}).get("usage", {})
+                if not isinstance(usage, dict) or not usage:
+                    continue
                 total = usage.get("total")
                 if isinstance(total, int):
                     last_token_usage = total
+                    break
+                # Compute total from individual fields for backward compatibility
+                # (older entries may lack the "total" key).
+                input_other = usage.get("input_other", 0)
+                output = usage.get("output", 0)
+                cache_read = usage.get("input_cache_read", 0)
+                cache_creation = usage.get("input_cache_creation", 0)
+                computed = input_other + output + cache_read + cache_creation
+                if isinstance(computed, int) and computed > 0:
+                    last_token_usage = computed
                     break
 
         return TapeInfo(
