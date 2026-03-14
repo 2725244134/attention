@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Literal, Self, cast
+from typing import Literal, Self
 
 import tomlkit
 from pydantic import (
@@ -147,60 +146,6 @@ class MCPConfig(BaseModel):
     )
 
 
-class TelegramChannelConfig(BaseModel):
-    """Telegram channel configuration."""
-
-    token: SecretStr = SecretStr("")
-    """Telegram bot token."""
-    allow_chats: set[str] = Field(default_factory=set)
-    """Allowlisted chat IDs. Empty means allow all."""
-    allow_from: set[str] = Field(default_factory=set)
-    """Allowlisted user IDs or usernames. Empty means allow all."""
-    message_debounce_seconds: float = Field(default=1.0, ge=0)
-    """Debounce window after a mention before running the prompt."""
-    message_delay_seconds: float = Field(default=10.0, ge=0)
-    """Follow-up window for non-mention messages after a mention."""
-
-    @field_serializer("token", when_used="json")
-    def dump_secret(self, v: SecretStr):
-        return v.get_secret_value()
-
-
-class ChannelsConfig(BaseModel):
-    """Channel integrations configuration.
-
-    Each channel field accepts either ``true`` (enable with defaults)
-    or a config table (enable with custom settings).  ``false`` / absent
-    means disabled.
-
-    Field names must match the sub-package name under
-    ``kimi_cli.channels`` (e.g. ``telegram`` -> ``kimi_cli.channels.telegram``).
-    """
-
-    telegram: TelegramChannelConfig | None = None
-    """Telegram channel.  ``true`` or a ``[channels.telegram]`` table to enable."""
-
-    @model_validator(mode="before")
-    @classmethod
-    def _normalize(cls, data: Any) -> dict[str, Any]:
-        if not isinstance(data, dict):
-            return cast(dict[str, Any], data)
-        d = cast(dict[str, Any], data)
-        for key in list(d):
-            if d[key] is True:
-                d[key] = {}
-            elif d[key] is False:
-                d[key] = None
-        return d
-
-    def enabled(self) -> Iterator[tuple[str, BaseModel]]:
-        """Yield ``(name, config)`` for each enabled channel."""
-        for name in type(self).model_fields:
-            cfg = getattr(self, name)
-            if cfg is not None:
-                yield name, cfg
-
-
 class Config(BaseModel):
     """Main configuration structure."""
 
@@ -228,9 +173,6 @@ class Config(BaseModel):
     loop_control: LoopControl = Field(default_factory=LoopControl, description="Agent loop control")
     services: Services = Field(default_factory=Services, description="Services configuration")
     mcp: MCPConfig = Field(default_factory=MCPConfig, description="MCP configuration")
-    channels: ChannelsConfig = Field(
-        default_factory=ChannelsConfig, description="Channel integrations"
-    )
 
     @model_validator(mode="after")
     def validate_model(self) -> Self:

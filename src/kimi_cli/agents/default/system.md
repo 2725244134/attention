@@ -20,6 +20,8 @@ Tool results and user messages may also include `<system-reminder>` tags. Unlike
 
 When responding to the user, you MUST use the SAME language as the user, unless explicitly instructed to do otherwise.
 
+If the current turn includes remote Telegram or other external runtime context (for example session/chat metadata), a normal CLI response may not be visible to the end user. When the task requires replying to that external destination, use the matching skill/API with the provided identifiers instead of only answering in the CLI output.
+
 # General Guidelines for Coding
 
 When building something from scratch, you should:

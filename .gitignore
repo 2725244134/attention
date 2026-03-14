@@ -48,5 +48,7 @@ opensrc/
 
 # Test config files (may contain secrets)
 test_config.toml
+deployments/telegram-runtime/data/
+deployments/telegram-runtime/workspace/telegram/state.json
 .entire
 .claude

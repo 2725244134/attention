@@ -50,6 +50,7 @@ Skills 路径独立于 [`KIMI_SHARE_DIR`](../configuration/env-vars.md#kimi-shar
 Kimi Code CLI 内置了以下 Skills：
 
 - **kimi-cli-help**：Kimi Code CLI 帮助。解答关于 Kimi Code CLI 安装、配置、斜杠命令、键盘快捷键、MCP 集成、供应商、环境变量等问题。
+- **telegram**：Telegram 出站 Skill。通过 Telegram Bot HTTP API 主动发送文本、图片、贴纸、reaction 和编辑消息，适用于 AI-native 远程运行时。
 - **skill-creator**：Skill 创建指南。当你需要创建新的 Skill（或更新现有 Skill）来扩展 Kimi 的能力时，可以使用此 Skill 获取详细的创建指导和最佳实践。
 
 ## 创建 Skill

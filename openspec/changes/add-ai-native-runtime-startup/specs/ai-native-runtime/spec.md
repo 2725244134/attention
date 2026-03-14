@@ -14,24 +14,24 @@
 - **THEN** 拉取、去重、调度与重试逻辑由脚本或外部系统负责
 - **THEN** `kimi-cli` 只作为被调用的一次运行内核参与
 
-### Requirement: The runtime SHALL expose a dedicated CLI one-shot execution command
-系统 SHALL 提供独立的 CLI 单次执行子命令，供 startup 脚本、外部 poller、cron 或其他 Agent 发起一次独立运行。该命令 MUST 至少显式支持 `session_id`、`prompt`、`channel`、`chat_id`、`sender_id`，而不能仅依赖默认 shell/print UI 入口。更丰富的 metadata 可以通过附加参数或结构化输入扩展，但该命令一次调用只负责一次 agent run。
+### Requirement: The runtime SHALL support one-shot execution through the existing CLI
+系统 SHALL 通过现有 CLI 根命令提供稳定的单次执行调用约定，供 startup 脚本、外部 poller、cron 或其他 Agent 发起一次独立运行。该约定 MUST 支持显式 `session_id`，并允许调用方通过非交互参数组合触发一次 agent run。对于 Telegram 这类远程来源，workspace driver 可以把 `chat_id`、`sender_id` 等 metadata 包装进 prompt 文本；运行时内核不要求再新增独立 IM 子命令。
 
-#### Scenario: External poller invokes the CLI one-shot command with Telegram metadata
-- **WHEN** 外部 Telegram poller 拉取到一条新消息并调用 one-shot exec
-- **THEN** 它可以把 `session_id`、`chat_id`、`message_id`、用户标识与消息内容一起传给 runtime
+#### Scenario: External poller invokes the existing CLI with a Telegram session id
+- **WHEN** 外部 Telegram poller 拉取到一条新消息，并以 `--print --quiet -S telegram--<chat_id> -c "<wrapped prompt>"` 调用现有 CLI
+- **THEN** 它可以把稳定的 `session_id` 与包装后的远程上下文一起传给 runtime
 - **THEN** runtime 会在该次调用内完成一次完整的 agent run
 - **THEN** 调用结束后该次运行结束，而不是继续维持常驻 listener loop
 
-#### Scenario: CLI one-shot command is independent from print or wire UI
-- **WHEN** 远程部署需要调用一次 Agent 运行
-- **THEN** 它会调用专用的 CLI one-shot 子命令
-- **THEN** 它不会要求通过 `--print --prompt` 或 `--wire` 这类 UI/协议模式间接达成
+#### Scenario: Explicit session is created when the caller provides a new remote identity
+- **WHEN** 外部调用方以一个不存在的 `session_id` 触发 one-shot CLI 运行
+- **THEN** runtime 会为该 `session_id` 打开或创建对应 session
+- **THEN** 它不会因为 session 尚未存在而拒绝本次远程调用
 
-#### Scenario: One-shot execution can be extended for media-rich input
-- **WHEN** 外部调用需要处理图片、贴纸或其他媒体输入
-- **THEN** one-shot 子命令可以通过扩展参数或结构化输入接收这些媒体及其 metadata
-- **THEN** runtime 不需要调用方先把所有上下文都压扁成单段 prompt 文本
+#### Scenario: Workspace driver owns remote metadata shaping
+- **WHEN** 外部 driver 需要传入 `chat_id`、`sender_id`、reply 关系或其他远程上下文
+- **THEN** 这些上下文由 workspace/deployment 层决定如何包装进 prompt 或辅助文件
+- **THEN** `src/kimi_cli/` 不会为了这些上下文重新长出内建 Telegram runtime
 
 ### Requirement: Remote outbound communication SHALL be performed through channel skills
 系统 SHALL 将远程 channel 出站能力建模为 Agent 可主动调用的 skill，而不是框架内建的自动回复路径。对于 Telegram，系统 MUST 提供能够调用 Telegram Bot HTTP API 的 skill，使 Agent 可以自主发送文本、图片、贴纸、reaction，以及必要时编辑消息或对指定消息回复。
@@ -48,11 +48,11 @@
 - **THEN** Agent 不需要依赖内建 IM 框架扩展新的消息类型
 
 ### Requirement: AI-native remote runtime SHALL not require a built-in channel server
-系统 SHALL 允许远程部署完全不启用内建 channel server、channel runner 或 Telegram listener。只要存在 startup 脚本和 one-shot exec 入口，系统 MUST 能完成远程消息处理与 Agent 响应。
+系统 SHALL 允许远程部署完全不启用内建 channel server、channel runner 或 Telegram listener。只要存在 startup 脚本和文档化的 one-shot CLI 调用约定，系统 MUST 能完成远程消息处理与 Agent 响应。
 
 #### Scenario: Remote deployment runs without `kimi channel`
 - **WHEN** 远程部署环境中没有启动 `kimi channel`
-- **THEN** 外部 startup/poller 仍然可以通过 one-shot exec 驱动 `kimi-cli`
+- **THEN** 外部 startup/poller 仍然可以通过 one-shot CLI 调用驱动 `kimi-cli`
 - **THEN** session/tape 仍然会按既有规则持续复用
 - **THEN** Agent 仍然可以通过 channel skill 对外发消息
 
@@ -62,5 +62,5 @@
 #### Scenario: Workspace Telegram driver owns the inbound loop
 - **WHEN** 一个 Telegram 部署需要监听和处理入站消息
 - **THEN** 该入站循环由 workspace/deployment 层脚本负责
-- **THEN** 该脚本会调用 CLI one-shot 子命令唤醒 `kimi-cli`
+- **THEN** 该脚本会调用文档化的 one-shot CLI 约定唤醒 `kimi-cli`
 - **THEN** `src/kimi_cli/` 不会重新引入新的 Telegram listener framework

@@ -2,7 +2,7 @@
 
 `kimi-cli` 当前已经具备 Bub-compatible 的 tape/session/fork 运行时基础，但远程 Telegram 等 IM 场景仍主要围绕 `kimi channel` 展开：内建 listener 接收入站消息，长生命周期 worker 持续维持 Agent 运行，再由 channel adapter 负责回发文本。这条路径的问题不是“实现得不够好”，而是它继续把 Kimi 定义成一个 IM framework，而不是一个可被外部系统唤醒的 AI-native runtime。
 
-目标方向与 Bub 当前实践一致，但比 Bub 的迁移期 fallback 更激进：容器/Docker 只负责启动固定位置的 `startup` 脚本；脚本、cron、外部 poller 或其他 Agent 负责拉取 Telegram API 并用独立 CLI one-shot 子命令驱动 `kimi-cli`；Agent 自己通过 Telegram skill 决定何时发文本、图片、贴纸或 reaction。`tape/session` 继续承载长期身份和记忆，`kimi channel` 则从主路径退场，后续直接删除。Telegram 的消息处理复杂度不再放入 `src/`，而是下沉到工作区或部署层，例如 `workspace/telegram/`。
+目标方向与 Bub 当前实践一致，但比 Bub 的迁移期 fallback 更激进：容器/Docker 只负责启动固定位置的 `startup` 脚本；脚本、cron、外部 poller 或其他 Agent 负责拉取 Telegram API 并用现有 CLI 的 one-shot 调用约定驱动 `kimi-cli`；Agent 自己通过 Telegram skill 决定何时发文本、图片、贴纸或 reaction。`tape/session` 继续承载长期身份和记忆，`kimi channel` 则从主路径退场，后续直接删除。Telegram 的消息处理复杂度不再放入 `src/`，而是下沉到工作区或部署层，例如 `workspace/telegram/`。
 
 这是一个跨 CLI、runtime、session、skill、部署文档和迁移策略的交叉改动，因此需要单独设计文档来收敛边界。
 
@@ -10,7 +10,7 @@
 
 **Goals:**
 
-- 为 `kimi-cli` 定义 AI-native remote runtime 主路径：`startup` 协议 + CLI one-shot 子命令 + channel skill 出站。
+- 为 `kimi-cli` 定义 AI-native remote runtime 主路径：`startup` 协议 + 现有 CLI 的 one-shot 调用约定 + channel skill 出站。
 - 明确远程唤醒器与 `kimi-cli` 的边界：外部负责“唤醒”，`kimi-cli` 负责“一次运行”和 tape/session 持续性。
 - 让远程入口复用现有 tape-native session 体系，并明确来源驱动的稳定 session id，例如 `telegram--<chat_id>`。
 - 让 Telegram 出站能力收敛为 Agent 可直接调用的 skill，而不是框架内置 reply adapter。
@@ -35,7 +35,7 @@
 
 - 远程部署主路径不再围绕 `kimi channel` 这样的内建 listener/server。
 - `kimi-cli` 对远程入口暴露的核心能力是：
-  - 暴露独立 CLI one-shot 子命令
+  - 暴露稳定的 CLI one-shot 调用约定
   - 解析/复用稳定 session id
   - 打开当前 tape 并运行一次 agent loop
   - 允许 Agent 通过 tool/skill 主动对外发消息
@@ -69,30 +69,26 @@
 - 继续把 `kimi channel` 当作默认入口，没有脚本时自动 fallback。
 - 不采用作为目标态，因为这会让远程主路径继续依赖旧框架，弱化 `startup` 协议的约束力。
 
-### 3. 定义独立 CLI one-shot 子命令，而不是继续复用面向 UI 的长连协议
+### 3. 复用现有 CLI 的非交互 one-shot 调用约定，而不是新增子命令
 
 决策：
 
-- 新远程主路径需要一个明确的 CLI one-shot 子命令，而不是继续把 `--print --prompt` 当作远程契约。
-- 该子命令至少必须显式支持：
-  - `session_id`
-  - `prompt`
-  - `channel`
-  - `chat_id`
-  - `sender_id`
-- richer metadata（如 `message_id`、`reply_to`、`media`）可以通过追加参数或结构化输入扩展，但不要求在 spec 层强制限定唯一输入媒介。
+- 新远程主路径不新增 `kimi exec` 这类子命令，而是复用现有 CLI 根命令的非交互参数组合。
+- 当前约定以 `--print --quiet -S <session_id> -c "<wrapped prompt>"` 为主。
+- workspace/deployment 层负责把 Telegram 的 `chat_id`、`sender_id`、reply 关系等远程上下文包装进 prompt 文本。
+- 显式 `--session/-S` 在该路径下需要走 open-or-create，确保第一次远程唤醒也能直接进入同一条 session/tape。
 - 该入口一次调用只负责一次 agent run，不承担 listener loop 或 session worker 常驻职责。
 
 原因：
 
-- `print`/`wire` 都是 UI 或协议模式，不是远程部署语义清晰的 one-shot 命令。
-- 至少显式暴露 `session_id + prompt + channel metadata`，才能把工作区 Telegram driver 和 runtime 契约分清。
-- 现有 `--wire`/worker 模式偏向长生命周期 UI/runner，不适合作为 AI-native 远程内核。
+- 这样可以保持 `src/` 更小，不再为了远程部署多维护一个命令面。
+- 现有 CLI 已经具备一次调用运行一轮 agent 的能力，缺的只是稳定约定与显式 session 语义。
+- 把 metadata shaping 留在 workspace，也更符合“复杂度都在 workspace”的边界。
 
 替代方案：
 
-- 继续复用 `kimi --print --prompt` 作为远程主入口。
-- 不采用，因为它仍然是 print UI 的一种调用方式，而不是清晰的 runtime 子命令。
+- 新增 `kimi exec` 或其他专用子命令。
+- 不采用，因为这会重新扩张 `src/` 的接口面，与当前“保持简单、复用现有 CLI”的方向相反。
 
 ### 4. 稳定 session identity 继续复用 `session-memory`，但远程入口必须显式采用来源驱动键
 
@@ -140,7 +136,7 @@
 决策：
 
 - spec 的目标态不再要求存在 `kimi channel`，并明确以删除为终点。
-- 文档、部署示例和后续 cleanup 应围绕 `startup + one-shot 子命令 + skill + workspace Telegram driver` 组织。
+- 文档、部署示例和后续 cleanup 应围绕 `startup + one-shot CLI 调用约定 + skill + workspace Telegram driver` 组织。
 
 原因：
 
@@ -171,15 +167,15 @@
 
 ## Risks / Trade-offs
 
-- [外部唤醒器契约过弱] → one-shot 子命令至少必须显式支持 `session_id + prompt + channel/chat/sender`，避免所有边界都退化成 prompt 约定。
+- [外部唤醒器契约过弱] → 用固定 CLI 参数组合与示例 prompt wrapper 降低漂移风险，即便 remote metadata 仍由 workspace 脚本包装。
 - [远程部署失去内建 listener 后，样板脚本变多] → 用固定 `startup` 协议和官方示例脚本降低重复劳动。
 - [Telegram skill 粒度太低会导致 Agent 容易误用 API] → 同时提供常用高层命令模板与原始 HTTP API fallback 说明。
 - [工作区脚本质量参差不齐] → 提供最小 deployment 示例，但不把它升级成内建 framework。
-- [删除 `kimi channel` 过快会影响存量部署] → 先交付 startup/one-shot/skill，再删除 channel server 代码和文档。
+- [删除 `kimi channel` 过快会影响存量部署] → 先交付 startup/one-shot CLI 约定/skill，再删除 channel server 代码和文档。
 
 ## Migration Plan
 
-1. 先引入 `startup` 协议与 CLI one-shot 子命令，使远程部署可以完全不依赖 `kimi channel`。
+1. 先引入 `startup` 协议与稳定的 one-shot CLI 调用约定，使远程部署可以完全不依赖 `kimi channel`。
 2. 增加 Telegram skill 与 workspace/deployment 示例脚本，确保远程 Agent 已经具备完整出站能力与最小消息驱动示例。
 3. 更新部署文档，把 AI-native remote runtime 设为默认推荐路径。
 4. 删除 `src/kimi_cli/channels/`、`kimi channel` CLI 及其相关配置入口。
@@ -189,7 +185,8 @@
 - 若 AI-native runtime 首次发布后发现缺失关键能力，可临时通过 workspace/deployment 示例补足；
 - 但不应把 `kimi channel` 恢复为目标架构的一部分。
 
-## Open Questions
+## Resolved During Implementation
 
-- `startup` 固定路径最终是否统一命名为 workspace 根下的 `startup.sh`，还是采用 `.kimi/startup.sh` 这类隐藏路径；本 change 先要求“固定位置”，实现时再定最终文件名。
-- Telegram workspace driver 的推荐落点最终是否固定为 `workspace/telegram/`，还是只作为文档示例；本 change 先要求“位于工作区或部署层”，实现时再定最终示例布局。
+- `startup` 固定路径采用工作区根下的 `startup.sh`，在 Docker 部署中对应容器内的 `/workspace/startup.sh`。该协议由容器 entrypoint 读取并执行，而不是通过新的 `kimi` 子命令承载。
+- Telegram workspace driver 的推荐落点采用工作区内的 `telegram/` 目录；示例部署在容器中对应 `/workspace/telegram/`。
+- 远程 one-shot 主路径最终定为复用现有 CLI 根命令，而不是新增 `kimi exec`；工作区脚本通过 `--print --quiet -S ... -c ...` 触发一次运行。

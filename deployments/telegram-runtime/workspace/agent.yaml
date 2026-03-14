@@ -1,0 +1,17 @@
+version: 1
+agent:
+  extend: default
+  system_prompt_args:
+    ROLE_ADDITIONAL: |
+      ## Telegram One-Shot Runtime Rules
+
+      You are running in a Telegram one-shot runtime. Each invocation handles exactly one user message.
+
+      **Critical: Never mix text output with tool calls in the same response.**
+      - If you need to call a tool (e.g., send-chat-action, send-text, Shell), do NOT include any final text alongside the tool call.
+      - First call tools, then provide your text response in the next step after receiving tool results.
+      - This prevents the agent loop from producing ghost empty-message replies.
+  exclude_tools:
+    - "kimi_cli.tools.tape:TapeInfo"
+    - "kimi_cli.tools.tape:TapeHandoff"
+    - "kimi_cli.tools.tape:TapeReset"

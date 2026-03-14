@@ -55,9 +55,11 @@ kimi [OPTIONS] COMMAND [ARGS]
 | 选项 | 简写 | 说明 |
 |------|------|------|
 | `--new-session` | | 显式创建一个新的会话 |
-| `--session ID` | `-S` | 切换到当前工作目录中的指定会话 |
+| `--session ID` | `-S` | 使用指定会话；不存在时自动创建 |
 
 默认启动会复用当前工作目录和当前 UI 入口对应的稳定默认会话。`--new-session` 和 `--session` 互斥；如果同时指定，命令会直接报错。
+
+在 AI-native 远程部署中，workspace 脚本可以组合 `--print --quiet -S telegram--<chat_id> -c "<wrapped prompt>"` 来执行一次非交互运行。
 
 ## 输入与命令
 

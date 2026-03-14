@@ -11,7 +11,6 @@ import typer
 from kimi_cli.constant import VERSION
 from kimi_cli.session import SessionSource
 
-from .channel import cli as channel_cli
 from .export import cli as export_cli
 from .info import cli as info_cli
 from .mcp import cli as mcp_cli
@@ -78,13 +77,7 @@ async def resolve_session(
     from kimi_cli.session import Session
 
     if session_id is not None:
-        session = await Session.find(work_dir, session_id)
-        if session is None:
-            raise typer.BadParameter(
-                "Session not found for the working directory",
-                param_hint="--session",
-            )
-        return session
+        return await Session.open_or_create(work_dir, session_id)
     if new_session:
         return await Session.create(work_dir)
     return await Session.default(work_dir, default_session_source(ui))
@@ -157,7 +150,7 @@ def kimi(
         typer.Option(
             "--session",
             "-S",
-            help="Existing session ID to use for the working directory.",
+            help="Session ID to use for the working directory. Created if missing.",
         ),
     ] = None,
     new_session: Annotated[
@@ -526,7 +519,7 @@ def kimi(
             new_session=new_session,
         )
         if session_id is not None:
-            logger.info("Switching to session: {session_id}", session_id=session.id)
+            logger.info("Using explicit session: {session_id}", session_id=session.id)
         elif new_session:
             logger.info("Created new session: {session_id}", session_id=session.id)
         else:
@@ -831,7 +824,6 @@ def web_worker(session_id: str) -> None:
 cli.add_typer(mcp_cli, name="mcp")
 cli.add_typer(vis_cli, name="vis")
 cli.add_typer(web_cli, name="web")
-cli.add_typer(channel_cli, name="channel")
 cli.add_typer(export_cli, name="export")
 
 

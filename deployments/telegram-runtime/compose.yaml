@@ -1,0 +1,19 @@
+name: kimi-telegram-runtime
+
+services:
+  app:
+    build:
+      context: ../..
+      dockerfile: deployments/telegram-runtime/Dockerfile
+    image: kimi-telegram-runtime
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+    environment:
+      KIMI_SHARE_DIR: /data
+      KIMI_TELEGRAM_TOKEN: ${KIMI_TELEGRAM_TOKEN:-}
+      KIMI_POLL_INTERVAL: ${KIMI_POLL_INTERVAL:-3}
+      KIMI_RUN_ONCE: ${KIMI_RUN_ONCE:-0}
+    volumes:
+      - ./workspace:/workspace
+      - ./data:/data

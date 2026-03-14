@@ -3,7 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-import typer
 from kaos.path import KaosPath
 
 from kimi_cli.cli import default_session_source, resolve_session
@@ -70,9 +69,10 @@ async def test_existing_session_can_be_selected_explicitly(
     assert selected.id == default_session.id
 
 
-async def test_missing_explicit_session_is_reported(
+async def test_missing_explicit_session_is_created(
     isolated_share_dir: Path,
     work_dir: KaosPath,
 ):
-    with pytest.raises(typer.BadParameter, match="Session not found for the working directory"):
-        await resolve_session(work_dir, ui="shell", session_id="missing", new_session=False)
+    session = await resolve_session(work_dir, ui="shell", session_id="missing", new_session=False)
+
+    assert session.id == "missing"
