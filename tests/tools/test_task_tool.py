@@ -135,9 +135,10 @@ def _runtime_with_llm(base: Runtime, llm: LLM) -> Runtime:
         llm=llm,
         session=base.session,
         builtin_args=base.builtin_args,
-        approval=base.approval,
+        denwa_renji=base.denwa_renji,
         environment=base.environment,
         skills=base.skills,
+        additional_dirs=base.additional_dirs,
     )
 
 

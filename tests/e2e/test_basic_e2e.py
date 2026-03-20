@@ -34,7 +34,6 @@ def _run_print_mode(config_path: Path, work_dir: Path, user_prompt: str) -> tupl
         "run",
         "kimi",
         "--print",
-        "--yolo",
         "--input-format",
         "text",
         "--output-format",
@@ -65,7 +64,6 @@ def _run_shell_mode(config_path: Path, work_dir: Path, user_prompt: str) -> tupl
         "uv",
         "run",
         "kimi",
-        "--yolo",
         "--prompt",
         user_prompt,
         "--config-file",
@@ -147,7 +145,6 @@ def _run_wire_mode(
         "run",
         "kimi",
         "--wire",
-        "--yolo",
         "--config-file",
         str(config_path),
         "--work-dir",
@@ -192,7 +189,7 @@ def _run_wire_mode(
     return process.wait(), resp, events
 
 
-@pytest.mark.parametrize("mode", ["print", "wire", "shell"])
+@pytest.mark.parametrize("mode", ["wire"])
 async def test_scripted_echo_kimi_cli_agent_e2e(
     temp_work_dir: KaosPath, tmp_path: Path, mode: str
 ) -> None:

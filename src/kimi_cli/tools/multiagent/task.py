@@ -15,8 +15,6 @@ from kimi_cli.soul.toolset import get_current_tool_call_or_none
 from kimi_cli.tools.utils import load_desc
 from kimi_cli.wire import Wire
 from kimi_cli.wire.types import (
-    ApprovalRequest,
-    ApprovalResponse,
     QuestionRequest,
     SubagentEvent,
     ToolCallRequest,
@@ -168,7 +166,7 @@ class Task(CallableTool2[Params]):
         def _super_wire_send(msg: WireMessage) -> None:
             if isinstance(
                 msg,
-                ApprovalRequest | ApprovalResponse | ToolCallRequest | QuestionRequest,
+                ToolCallRequest | QuestionRequest,
             ):
                 # Requests (and their resolution signals) should stay at the root wire level.
                 super_wire.soul_side.send(msg)

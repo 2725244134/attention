@@ -8,8 +8,6 @@ from pydantic import BaseModel
 from kimi_cli.wire.file import WireMessageRecord
 from kimi_cli.wire.serde import deserialize_wire_message, serialize_wire_message
 from kimi_cli.wire.types import (
-    ApprovalRequest,
-    ApprovalResponse,
     BriefDisplayBlock,
     CompactionBegin,
     CompactionEnd,
@@ -209,18 +207,6 @@ async def test_wire_message_serde():
     )
     _test_serde(msg)
 
-    msg = ApprovalResponse(
-        request_id="request_123",
-        response="approve",
-    )
-    assert serialize_wire_message(msg) == snapshot(
-        {
-            "type": "ApprovalResponse",
-            "payload": {"request_id": "request_123", "response": "approve"},
-        }
-    )
-    _test_serde(msg)
-
     msg = SubagentEvent(
         task_tool_call_id="task_789",
         event=StepBegin(n=2),
@@ -231,31 +217,6 @@ async def test_wire_message_serde():
             "payload": {
                 "task_tool_call_id": "task_789",
                 "event": {"type": "StepBegin", "payload": {"n": 2}},
-            },
-        }
-    )
-    _test_serde(msg)
-
-    with pytest.raises(ValueError):
-        ApprovalResponse(request_id="request_123", response="invalid_response")  # type: ignore
-
-    msg = ApprovalRequest(
-        id="request_123",
-        tool_call_id="call_999",
-        sender="bash",
-        action="Execute dangerous command",
-        description="This command will delete files",
-    )
-    assert serialize_wire_message(msg) == snapshot(
-        {
-            "type": "ApprovalRequest",
-            "payload": {
-                "id": "request_123",
-                "tool_call_id": "call_999",
-                "sender": "bash",
-                "action": "Execute dangerous command",
-                "description": "This command will delete files",
-                "display": [],
             },
         }
     )
@@ -319,24 +280,6 @@ async def test_wire_message_serde():
     _test_serde(msg)
 
 
-async def test_approval_request_deserialize_without_display():
-    msg = deserialize_wire_message(
-        {
-            "type": "ApprovalRequest",
-            "payload": {
-                "id": "request_123",
-                "tool_call_id": "call_999",
-                "sender": "bash",
-                "action": "Execute dangerous command",
-                "description": "This command will delete files",
-            },
-        }
-    )
-
-    assert isinstance(msg, ApprovalRequest)
-    assert msg.display == []
-
-
 def test_wire_message_record_roundtrip():
     envelope = WireMessageEnvelope.from_wire_message(TurnBegin(user_input=[TextPart(text="hi")]))
     record = WireMessageRecord(timestamp=123.456, message=envelope)
@@ -378,17 +321,6 @@ def test_bad_wire_message_serde():
         )
 
 
-def test_approval_request_resolved_compat():
-    msg = deserialize_wire_message(
-        {
-            "type": "ApprovalRequestResolved",
-            "payload": {"request_id": "request_123", "response": "approve"},
-        }
-    )
-
-    assert msg == ApprovalResponse(request_id="request_123", response="approve")
-
-
 async def test_type_inspection():
     msg = StepBegin(n=1)
     assert is_wire_message(msg)
@@ -399,25 +331,6 @@ async def test_type_inspection():
     assert is_wire_message(msg)
     assert is_event(msg)
     assert not is_request(msg)
-
-    msg = ApprovalResponse(
-        request_id="request_123",
-        response="approve",
-    )
-    assert is_wire_message(msg)
-    assert is_event(msg)
-    assert not is_request(msg)
-
-    msg = ApprovalRequest(
-        id="request_123",
-        tool_call_id="call_999",
-        sender="bash",
-        action="Execute dangerous command",
-        description="This command will delete files",
-    )
-    assert is_wire_message(msg)
-    assert not is_event(msg)
-    assert is_request(msg)
 
     msg = ToolCallRequest(
         id="call_123",
@@ -540,17 +453,10 @@ def test_read_wire_lines_request_id(tmp_path: Path):
             )
         ],
     )
-    approval_req = ApprovalRequest(
-        id="a-def-456",
-        action="write",
-        description="Write to file.txt",
-        sender="Agent",
-        tool_call_id="tc-2",
-    )
     step_begin = StepBegin(n=1)
 
     records = []
-    for msg in [step_begin, question_req, approval_req]:
+    for msg in [step_begin, question_req]:
         envelope = WireMessageEnvelope.from_wire_message(msg)
         record = {"timestamp": time.time(), "message": envelope.model_dump(mode="json")}
         records.append(json.dumps(record, ensure_ascii=False))
@@ -559,7 +465,7 @@ def test_read_wire_lines_request_id(tmp_path: Path):
 
     # Parse
     lines = _read_wire_lines(wire_file)
-    assert len(lines) == 3
+    assert len(lines) == 2
 
     parsed = [json.loads(line) for line in lines]
 
@@ -575,8 +481,3 @@ def test_read_wire_lines_request_id(tmp_path: Path):
         f"Expected top-level id='q-abc-123', got '{question_msg.get('id')}'. "
         "The id must come from the deserialized request object, not message_raw dict."
     )
-
-    # ApprovalRequest — same check
-    approval_msg = parsed[2]
-    assert approval_msg["method"] == "request"
-    assert approval_msg["id"] == "a-def-456"

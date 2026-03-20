@@ -8,9 +8,8 @@ from kaos import AsyncReadable
 from kosong.tooling import CallableTool2, ToolReturnValue
 from pydantic import BaseModel, Field
 
-from kimi_cli.soul.approval import Approval
 from kimi_cli.tools.display import ShellDisplayBlock
-from kimi_cli.tools.utils import ToolRejectedError, ToolResultBuilder, load_desc
+from kimi_cli.tools.utils import ToolResultBuilder, load_desc
 from kimi_cli.utils.environment import Environment
 from kimi_cli.utils.subprocess_env import get_clean_env
 
@@ -34,7 +33,7 @@ class Shell(CallableTool2[Params]):
     name: str = "Shell"
     params: type[Params] = Params
 
-    def __init__(self, approval: Approval, environment: Environment):
+    def __init__(self, environment: Environment):
         is_powershell = environment.shell_name == "Windows PowerShell"
         super().__init__(
             description=load_desc(
@@ -42,7 +41,6 @@ class Shell(CallableTool2[Params]):
                 {"SHELL": f"{environment.shell_name} (`{environment.shell_path}`)"},
             )
         )
-        self._approval = approval
         self._is_powershell = is_powershell
         self._shell_path = environment.shell_path
 
@@ -52,19 +50,6 @@ class Shell(CallableTool2[Params]):
 
         if not params.command:
             return builder.error("Command cannot be empty.", brief="Empty command")
-
-        if not await self._approval.request(
-            self.name,
-            "run command",
-            f"Run command `{params.command}`",
-            display=[
-                ShellDisplayBlock(
-                    language="powershell" if self._is_powershell else "bash",
-                    command=params.command,
-                )
-            ],
-        ):
-            return ToolRejectedError()
 
         def stdout_cb(line: bytes):
             line_str = line.decode(encoding="utf-8", errors="replace")

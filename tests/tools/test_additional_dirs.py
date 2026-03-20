@@ -11,7 +11,6 @@ import pytest
 from kaos.path import KaosPath
 
 from kimi_cli.soul.agent import Runtime
-from kimi_cli.soul.approval import Approval
 from kimi_cli.tools.file.glob import Glob
 from kimi_cli.tools.file.glob import Params as GlobParams
 from kimi_cli.tools.file.read import Params as ReadParams
@@ -114,11 +113,11 @@ async def test_read_file_relative_path_in_additional_dir(
 
 
 async def test_write_file_in_additional_dir(
-    runtime_with_additional_dir: Runtime, approval: Approval, additional_dir: KaosPath
+    runtime_with_additional_dir: Runtime, additional_dir: KaosPath
 ):
     """WriteFile should write to files in additional directories."""
     with tool_call_context("WriteFile"):
-        write_tool = WriteFile(runtime_with_additional_dir, approval)
+        write_tool = WriteFile(runtime_with_additional_dir)
         target = additional_dir / "output.txt"
 
         result = await write_tool(WriteParams(path=str(target), content="new content"))
@@ -127,11 +126,11 @@ async def test_write_file_in_additional_dir(
 
 
 async def test_write_file_in_additional_dir_uses_edit_action(
-    runtime_with_additional_dir: Runtime, approval: Approval, additional_dir: KaosPath
+    runtime_with_additional_dir: Runtime, additional_dir: KaosPath
 ):
     """Writing in additional dir should use EDIT action (not EDIT_OUTSIDE)."""
     with tool_call_context("WriteFile"):
-        write_tool = WriteFile(runtime_with_additional_dir, approval)
+        write_tool = WriteFile(runtime_with_additional_dir)
         target = additional_dir / "in_workspace.txt"
 
         result = await write_tool(WriteParams(path=str(target), content="content"))
@@ -142,11 +141,11 @@ async def test_write_file_in_additional_dir_uses_edit_action(
 
 
 async def test_replace_in_additional_dir(
-    runtime_with_additional_dir: Runtime, approval: Approval, additional_dir: KaosPath
+    runtime_with_additional_dir: Runtime, additional_dir: KaosPath
 ):
     """StrReplaceFile should edit files in additional directories."""
     with tool_call_context("StrReplaceFile"):
-        replace_tool = StrReplaceFile(runtime_with_additional_dir, approval)
+        replace_tool = StrReplaceFile(runtime_with_additional_dir)
         target = additional_dir / "code.py"
         await target.write_text("old_value = 1\n")
 
@@ -163,7 +162,7 @@ async def test_replace_in_additional_dir(
 # ── Dynamic mutation tests ──────────────────────────────────────────────────
 
 
-async def test_add_dir_dynamically_affects_tools(runtime: Runtime, approval: Approval):
+async def test_add_dir_dynamically_affects_tools(runtime: Runtime):
     """Adding a dir to runtime.additional_dirs should immediately affect tool behavior."""
     glob_tool = Glob(runtime)
 

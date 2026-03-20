@@ -20,7 +20,7 @@ from kimi_cli.utils.logging import logger
 from kimi_cli.wire.file import WireFile
 from kimi_cli.wire.types import TurnBegin
 
-SessionSource = Literal["shell", "print", "wire", "acp"]
+SessionSource = Literal["shell", "print", "wire"]
 
 
 def default_session_id(source: SessionSource) -> str:
@@ -46,7 +46,7 @@ class Session:
     wire_file: WireFile
     """The wire message log file wrapper."""
     state: SessionState
-    """Persisted session state (approval and dynamic agent data)."""
+    """Persisted session state (plan mode and dynamic agent data)."""
 
     # refreshable metadata
     title: str

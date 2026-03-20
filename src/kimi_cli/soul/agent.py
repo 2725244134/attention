@@ -12,14 +12,13 @@ from jinja2 import StrictUndefined, TemplateError, UndefinedError
 from kaos.path import KaosPath
 from kosong.tooling import Toolset
 
-from kimi_cli.agentspec import load_agent_spec
+from kimi_cli.agentspec import load_agent_spec, tool_mode_run_only
 from kimi_cli.auth.oauth import OAuthManager
 from kimi_cli.config import Config
 from kimi_cli.exception import MCPConfigError, SystemPromptTemplateError
 from kimi_cli.llm import LLM
 from kimi_cli.session import Session
 from kimi_cli.skill import Skill, discover_skills_from_roots, index_skills, resolve_skills_roots
-from kimi_cli.soul.approval import Approval, ApprovalState
 from kimi_cli.soul.denwarenji import DenwaRenji
 from kimi_cli.soul.toolset import KimiToolset
 from kimi_cli.utils.environment import Environment
@@ -71,7 +70,6 @@ class Runtime:
     session: Session
     builtin_args: BuiltinSystemPromptArgs
     denwa_renji: DenwaRenji
-    approval: Approval
     environment: Environment
     skills: dict[str, Skill]
     additional_dirs: list[KaosPath]
@@ -82,7 +80,6 @@ class Runtime:
         oauth: OAuthManager,
         llm: LLM | None,
         session: Session,
-        yolo: bool,
         skills_dir: KaosPath | None = None,
     ) -> Runtime:
         ls_output, agents_md, environment = await asyncio.gather(
@@ -136,20 +133,6 @@ class Runtime:
                 parts.append(f"### `{d}`\n\n```\n{dir_ls}\n```")
             additional_dirs_info = "\n\n".join(parts)
 
-        effective_yolo = yolo or session.state.approval.yolo
-        saved_actions = set(session.state.approval.auto_approve_actions)
-
-        def _on_approval_change() -> None:
-            session.state.approval.yolo = approval_state.yolo
-            session.state.approval.auto_approve_actions = set(approval_state.auto_approve_actions)
-            session.save_state()
-
-        approval_state = ApprovalState(
-            yolo=effective_yolo,
-            auto_approve_actions=saved_actions,
-            on_change=_on_approval_change,
-        )
-
         return Runtime(
             config=config,
             oauth=oauth,
@@ -164,7 +147,6 @@ class Runtime:
                 KIMI_ADDITIONAL_DIRS_INFO=additional_dirs_info,
             ),
             denwa_renji=DenwaRenji(),
-            approval=Approval(state=approval_state),
             environment=environment,
             skills=skills_by_name,
             additional_dirs=additional_dirs,
@@ -216,7 +198,6 @@ async def load_agent(
         BuiltinSystemPromptArgs: runtime.builtin_args,
         Session: runtime.session,
         DenwaRenji: runtime.denwa_renji,
-        Approval: runtime.approval,
         Environment: runtime.environment,
     }
     tools = agent_spec.tools
@@ -224,6 +205,12 @@ async def load_agent(
         logger.debug("Excluding tools: {tools}", tools=agent_spec.exclude_tools)
         tools = [tool for tool in tools if tool not in agent_spec.exclude_tools]
     toolset.load_tools(tools, tool_deps)
+
+    if agent_spec.tool_mode == tool_mode_run_only:
+        from kimi_cli.tools.run import Run
+
+        toolset.enable_run_only_mode()
+        toolset.add(Run(toolset))
 
     if mcp_configs:
         validated_mcp_configs: list[MCPConfig] = []

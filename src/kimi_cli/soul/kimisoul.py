@@ -4,7 +4,6 @@ import asyncio
 import uuid
 from asyncio import QueueEmpty
 from collections.abc import Awaitable, Callable, Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -46,8 +45,6 @@ from kimi_cli.utils.logging import logger
 from kimi_cli.utils.slashcmd import SlashCommand, parse_slash_command_call
 from kimi_cli.wire.file import WireFile
 from kimi_cli.wire.types import (
-    ApprovalRequest,
-    ApprovalResponse,
     ContentPart,
     SteerInput,
     StatusUpdate,
@@ -109,7 +106,6 @@ class KimiSoul:
         """
         self._agent = agent
         self._runtime = agent.runtime
-        self._approval = agent.runtime.approval
         self._context = context
         self._denwa_renji = agent.runtime.denwa_renji
         self._loop_control = agent.runtime.config.loop_control
@@ -193,11 +189,7 @@ class KimiSoul:
 
         enter_tool = self._agent.toolset.find("EnterPlanMode")
         if isinstance(enter_tool, EnterPlanMode):
-
-            def yolo_checker() -> bool:
-                return self._approval.is_yolo()
-
-            enter_tool.bind(self.toggle_plan_mode, path_getter, checker, yolo_checker)
+            enter_tool.bind(self.toggle_plan_mode, path_getter, checker)
 
         ask_tool = self._agent.toolset.find("AskUserQuestion")
         if isinstance(ask_tool, AskUserQuestion):
@@ -269,7 +261,6 @@ class KimiSoul:
         max_size = self._active_llm.max_context_size if self._active_llm is not None else 0
         return StatusSnapshot(
             context_usage=self._context_usage,
-            yolo_enabled=self._approval.is_yolo(),
             plan_mode=self._plan_mode,
             context_tokens=token_count,
             max_context_tokens=max_size,
@@ -462,27 +453,6 @@ class KimiSoul:
         if isinstance(self._agent.toolset, KimiToolset):
             await self._agent.toolset.wait_for_mcp_tools()
 
-        async def _pipe_approval_to_wire():
-            while True:
-                request = await self._approval.fetch_request()
-                # Here we decouple the wire approval request and the soul approval request.
-                wire_request = ApprovalRequest(
-                    id=request.id,
-                    action=request.action,
-                    description=request.description,
-                    sender=request.sender,
-                    tool_call_id=request.tool_call_id,
-                    display=request.display,
-                )
-                wire_send(wire_request)
-                # We wait for the request to be resolved over the wire, which means that,
-                # for each soul, we will have only one approval request waiting on the wire
-                # at a time. However, be aware that subagents (which have their own souls) may
-                # also send approval requests to the root wire.
-                resp = await wire_request.wait()
-                self._approval.resolve_request(request.id, resp)
-                wire_send(ApprovalResponse(request_id=request.id, response=resp))
-
         step_no = 0
         pending_messages = list(new_messages)
         while True:
@@ -491,7 +461,6 @@ class KimiSoul:
                 raise MaxStepsReached(self._loop_control.max_steps_per_turn)
 
             wire_send(StepBegin(n=step_no))
-            approval_task = asyncio.create_task(_pipe_approval_to_wire())
             step_outcome: StepOutcome | None = None
             try:
                 reserved = self._loop_control.reserved_context_size
@@ -512,13 +481,6 @@ class KimiSoul:
                 wire_send(StepInterrupted())
                 # break the agent loop
                 raise
-            finally:
-                approval_task.cancel()  # stop piping approval requests to the wire
-                with suppress(asyncio.CancelledError):
-                    try:
-                        await approval_task
-                    except Exception:
-                        logger.exception("Approval piping task failed")
 
             if await self._consume_pending_steers():
                 continue

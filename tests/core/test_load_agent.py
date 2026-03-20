@@ -10,11 +10,12 @@ from typing import Any
 import pytest
 from inline_snapshot import snapshot
 
+from kimi_cli.agentspec import DEFAULT_AGENT_FILE
 from kimi_cli.config import Config
 from kimi_cli.exception import InvalidToolError, SystemPromptTemplateError
 from kimi_cli.session import Session
 from kimi_cli.soul.agent import BuiltinSystemPromptArgs, Runtime, _load_system_prompt, load_agent
-from kimi_cli.soul.approval import Approval
+from kimi_cli.tools.run import Run
 from kimi_cli.soul.toolset import KimiToolset
 from kimi_cli.utils.environment import Environment
 
@@ -63,7 +64,6 @@ def test_load_tools_valid(runtime: Runtime):
             Config: runtime.config,
             BuiltinSystemPromptArgs: runtime.builtin_args,
             Session: runtime.session,
-            Approval: runtime.approval,
             Environment: runtime.environment,
         },
     )
@@ -82,7 +82,6 @@ def test_load_tools_invalid(runtime: Runtime):
                 Config: runtime.config,
                 BuiltinSystemPromptArgs: runtime.builtin_args,
                 Session: runtime.session,
-                Approval: runtime.approval,
             },
         )
         raise AssertionError("should fail to load non-existing tool")
@@ -96,17 +95,45 @@ async def test_load_agent_invalid_tools(agent_file_invalid_tools: Path, runtime:
         await load_agent(agent_file_invalid_tools, runtime, mcp_configs=[])
 
 
+async def test_load_agent_run_only_default_agent(runtime: Runtime):
+    agent = await load_agent(DEFAULT_AGENT_FILE, runtime, mcp_configs=[])
+
+    assert isinstance(agent.toolset, KimiToolset)
+    assert len(agent.toolset.tools) == 1
+    assert agent.toolset.tools[0].name == "run"
+    assert isinstance(agent.toolset.find("run"), Run)
+    assert agent.toolset.find("Shell") is not None
+    assert agent.toolset.find("run").description == snapshot(
+        'Your ONLY tool. Execute commands via run(command="...").\n'
+        'Think in commands, not named tools.\n'
+        'Supports chaining: cmd1 && cmd2, cmd1 || cmd2, cmd1 | cmd2, cmd1 ; cmd2.\n'
+        'If unsure, run `help` or `<command> --help`; do not guess arguments.\n\n'
+        'Available commands:\n'
+        '  edit — replace text in a file\n'
+        '  fetch — fetch a URL\n'
+        '  glob — match files by glob pattern\n'
+        '  grep — search file contents\n'
+        '  help — show command help\n'
+        '  read — read a text file\n'
+        '  read-media — read an image or video file\n'
+        '  search — search the web\n'
+        '  shell — run a shell command\n'
+        '  tape — inspect or modify the active tape\n'
+        '  task — launch a subagent task\n'
+        '  todo — update todo list from JSON\n'
+        '  write — write or append a file'
+    )
+
+
 @pytest.fixture
 def agent_file_invalid_tools() -> Generator[Path, Any, Any]:
     """Create an agent configuration file with invalid tools."""
     with tempfile.TemporaryDirectory() as tmpdir:
         tmpdir = Path(tmpdir)
 
-        # Create system.md
         system_md = tmpdir / "system.md"
         system_md.write_text("You are a test agent")
 
-        # Create agent.yaml with invalid tools
         agent_yaml = tmpdir / "agent.yaml"
         agent_yaml.write_text("""
 version: 1
@@ -115,7 +142,6 @@ agent:
   system_prompt_path: ./system.md
   tools: ["kimi_cli.tools.nonexistent:Tool"]
 """)
-
         yield agent_yaml
 
 

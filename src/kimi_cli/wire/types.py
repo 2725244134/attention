@@ -139,7 +139,6 @@ class SubagentEvent(BaseModel):
     """The ID of the task tool call associated with this subagent."""
     event: Event
     """The event from the subagent."""
-    # TODO: maybe restrict the event types? to exclude approval request, etc.
 
     @field_serializer("event", when_used="json")
     def _serialize_event(self, event: Event) -> dict[str, Any]:
@@ -165,69 +164,6 @@ class SubagentEvent(BaseModel):
         if not is_event(event):
             raise ValueError("SubagentEvent event must be an Event")
         return event
-
-
-class ApprovalResponse(BaseModel):
-    """
-    Indicates that an approval request has been resolved.
-    """
-
-    type Kind = Literal["approve", "approve_for_session", "reject"]
-
-    request_id: str
-    """The ID of the resolved approval request."""
-    response: Kind
-    """The response to the approval request."""
-
-
-class ApprovalRequest(BaseModel):
-    """
-    A request for user approval before proceeding with an action.
-    """
-
-    id: str
-    tool_call_id: str
-    sender: str
-    action: str
-    description: str
-    display: list[DisplayBlock] = Field(default_factory=list[DisplayBlock])
-    """Defaults to an empty list for backwards-compatible wire.jsonl loading."""
-
-    # Note that the above fields are just a copy of `kimi_cli.soul.approval.Request`, but
-    # we cannot directly use that class here because we want to avoid dependency from Wire
-    # to Soul.
-
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self._future: asyncio.Future[ApprovalResponse.Kind] | None = None
-
-    def _get_future(self) -> asyncio.Future[ApprovalResponse.Kind]:
-        if self._future is None:
-            self._future = asyncio.get_event_loop().create_future()
-        return self._future
-
-    async def wait(self) -> ApprovalResponse.Kind:
-        """
-        Wait for the request to be resolved or cancelled.
-
-        Returns:
-            ApprovalResponse.Kind: The response to the approval request.
-        """
-        return await self._get_future()
-
-    def resolve(self, response: ApprovalResponse.Kind) -> None:
-        """
-        Resolve the approval request with the given response.
-        This will cause the `wait()` method to return the response.
-        """
-        future = self._get_future()
-        if not future.done():
-            future.set_result(response)
-
-    @property
-    def resolved(self) -> bool:
-        """Whether the request is resolved."""
-        return self._future is not None and self._future.done()
 
 
 class QuestionOption(BaseModel):
@@ -391,13 +327,12 @@ type Event = (
     | ToolCall
     | ToolCallPart
     | ToolResult
-    | ApprovalResponse
     | SubagentEvent
 )
 """Any event, including control flow and content/tooling events."""
 
 
-type Request = ApprovalRequest | ToolCallRequest | QuestionRequest
+type Request = ToolCallRequest | QuestionRequest
 """Any request. Request is a message that expects a response."""
 
 type WireMessage = Event | Request
@@ -427,8 +362,6 @@ def is_wire_message(msg: Any) -> TypeGuard[WireMessage]:
 _NAME_TO_WIRE_MESSAGE_TYPE: dict[str, type[WireMessage]] = {
     cls.__name__: cls for cls in _WIRE_MESSAGE_TYPES
 }
-# for backwards compatibility with Wire v1
-_NAME_TO_WIRE_MESSAGE_TYPE["ApprovalRequestResolved"] = ApprovalResponse
 
 
 class WireMessageEnvelope(BaseModel):
@@ -477,9 +410,7 @@ __all__ = [
     "ToolCall",
     "ToolCallPart",
     "ToolResult",
-    "ApprovalResponse",
     "SubagentEvent",
-    "ApprovalRequest",
     "ToolCallRequest",
     "QuestionOption",
     "QuestionItem",

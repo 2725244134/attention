@@ -6,10 +6,8 @@ from kosong.tooling import CallableTool2, ToolError, ToolReturnValue
 from pydantic import BaseModel, Field
 
 from kimi_cli.soul.agent import Runtime
-from kimi_cli.soul.approval import Approval
 from kimi_cli.tools.display import DisplayBlock
-from kimi_cli.tools.file import FileActions
-from kimi_cli.tools.utils import ToolRejectedError, load_desc
+from kimi_cli.tools.utils import load_desc
 from kimi_cli.utils.diff import build_diff_blocks
 from kimi_cli.utils.path import is_within_workspace
 
@@ -40,11 +38,10 @@ class StrReplaceFile(CallableTool2[Params]):
     description: str = load_desc(Path(__file__).parent / "replace.md")
     params: type[Params] = Params
 
-    def __init__(self, runtime: Runtime, approval: Approval):
+    def __init__(self, runtime: Runtime):
         super().__init__()
         self._work_dir = runtime.builtin_args.KIMI_WORK_DIR
         self._additional_dirs = runtime.additional_dirs
-        self._approval = approval
 
     async def _validate_path(self, path: KaosPath) -> ToolError | None:
         """Validate that the path is safe to edit."""
@@ -116,21 +113,6 @@ class StrReplaceFile(CallableTool2[Params]):
             diff_blocks: list[DisplayBlock] = list(
                 build_diff_blocks(str(p), original_content, content)
             )
-
-            action = (
-                FileActions.EDIT
-                if is_within_workspace(p, self._work_dir, self._additional_dirs)
-                else FileActions.EDIT_OUTSIDE
-            )
-
-            # Request approval
-            if not await self._approval.request(
-                self.name,
-                action,
-                f"Edit file `{p}`",
-                display=diff_blocks,
-            ):
-                return ToolRejectedError()
 
             # Write the modified content back to the file
             await p.write_text(content, errors="replace")

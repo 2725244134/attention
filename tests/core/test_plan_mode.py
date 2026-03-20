@@ -12,7 +12,7 @@ from kosong.tooling.empty import EmptyToolset
 from kimi_cli.soul.agent import Agent, Runtime
 from kimi_cli.soul.kimisoul import KimiSoul
 from kimi_cli.tools.plan import ExitPlanMode
-from kimi_cli.tools.plan.enter import _DEFAULT_DESCRIPTION, _YOLO_DESCRIPTION, EnterPlanMode
+from kimi_cli.tools.plan.enter import _DEFAULT_DESCRIPTION, EnterPlanMode
 from kimi_cli.tools.plan.heroes import (
     _slug_cache,
     get_or_create_slug,
@@ -182,7 +182,6 @@ class TestEnterPlanModeGuards:
             toggle_callback=AsyncMock(return_value=True),
             plan_file_path_getter=lambda: Path("/tmp/plan.md"),
             plan_mode_checker=lambda: True,
-            yolo_checker=lambda: False,
         )
         result = await tool(tool.params())
         assert isinstance(result, ToolError)
@@ -205,27 +204,6 @@ class TestEnterPlanModeGuards:
 
 
 class TestEnterPlanModeDynamicDescription:
-    def test_description_updates_with_yolo_toggle(self) -> None:
-        yolo_state = [False]
-        tool = EnterPlanMode()
-        tool.bind(
-            toggle_callback=AsyncMock(return_value=True),
-            plan_file_path_getter=lambda: Path("/tmp/plan.md"),
-            plan_mode_checker=lambda: False,
-            yolo_checker=lambda: yolo_state[0],
-        )
-
-        # Initially non-yolo
-        assert tool.base.description == _DEFAULT_DESCRIPTION
-
-        # Toggle yolo on
-        yolo_state[0] = True
-        assert tool.base.description == _YOLO_DESCRIPTION
-
-        # Toggle yolo off again
-        yolo_state[0] = False
-        assert tool.base.description == _DEFAULT_DESCRIPTION
-
     def test_description_without_bind_is_default(self) -> None:
         tool = EnterPlanMode()
         assert tool.base.description == _DEFAULT_DESCRIPTION
@@ -438,7 +416,6 @@ def _setup_enter_tool(tmp_path: Path) -> tuple[EnterPlanMode, AsyncMock, Path]:
         toggle_callback=toggle_cb,
         plan_file_path_getter=lambda: plan_path,
         plan_mode_checker=lambda: False,
-        yolo_checker=lambda: False,
     )
     return tool, toggle_cb, plan_path
 

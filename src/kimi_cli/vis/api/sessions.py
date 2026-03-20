@@ -369,9 +369,6 @@ async def get_session_summary(work_dir_hash: str, session_id: str) -> dict[str, 
                     rv: dict[str, Any] | None = ev_payload.get("return_value")
                     if isinstance(rv, dict) and rv.get("is_error"):
                         errors += 1
-                elif ev_type == "ApprovalResponse":
-                    if ev_payload.get("response") == "reject":
-                        errors += 1
                 elif ev_type == "StatusUpdate":
                     tu: dict[str, Any] | None = ev_payload.get("token_usage")
                     if isinstance(tu, dict):

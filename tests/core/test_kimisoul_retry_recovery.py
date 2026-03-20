@@ -188,7 +188,6 @@ def _runtime_with_llm(runtime: Runtime, llm: LLM) -> Runtime:
         session=runtime.session,
         builtin_args=runtime.builtin_args,
         denwa_renji=runtime.denwa_renji,
-        approval=runtime.approval,
         environment=runtime.environment,
         skills=runtime.skills,
         oauth=runtime.oauth,

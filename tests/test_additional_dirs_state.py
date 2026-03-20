@@ -26,7 +26,7 @@ def test_session_state_serialization(tmp_path: Path):
 
 def test_session_state_backward_compatibility(tmp_path: Path):
     """Old state.json without additional_dirs field should load with empty list."""
-    old_state = {"version": 1, "approval": {"yolo": False, "auto_approve_actions": []}}
+    old_state = {"version": 1}
     state_file = tmp_path / "state.json"
     state_file.write_text(json.dumps(old_state))
 
@@ -37,10 +37,8 @@ def test_session_state_backward_compatibility(tmp_path: Path):
 def test_session_state_preserves_other_fields(tmp_path: Path):
     """Saving additional_dirs should not corrupt other fields."""
     state = SessionState()
-    state.approval.yolo = True
     state.additional_dirs = ["/extra"]
     save_session_state(state, tmp_path)
 
     loaded = load_session_state(tmp_path)
-    assert loaded.approval.yolo is True
     assert loaded.additional_dirs == ["/extra"]

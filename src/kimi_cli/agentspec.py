@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 import yaml
 from pydantic import BaseModel, Field
@@ -19,6 +19,11 @@ def get_agents_dir() -> Path:
 
 DEFAULT_AGENT_FILE = get_agents_dir() / "default" / "agent.yaml"
 OKABE_AGENT_FILE = get_agents_dir() / "okabe" / "agent.yaml"
+
+
+tool_mode_native = "native"
+tool_mode_run_only = "run_only"
+type ToolMode = Literal["native", "run_only"]
 
 
 class Inherit(NamedTuple):
@@ -43,6 +48,8 @@ class AgentSpec(BaseModel):
     exclude_tools: list[str] | None | Inherit = Field(
         default=inherit, description="Tools to exclude"
     )
+    tool_mode: ToolMode | Inherit = Field(default=inherit, description="Tool exposure mode")
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ResolvedAgentSpec:
@@ -53,6 +60,7 @@ class ResolvedAgentSpec:
     system_prompt_args: dict[str, str]
     tools: list[str]
     exclude_tools: list[str]
+    tool_mode: ToolMode
 
 
 def load_agent_spec(agent_file: Path) -> ResolvedAgentSpec:
@@ -73,12 +81,15 @@ def load_agent_spec(agent_file: Path) -> ResolvedAgentSpec:
         raise AgentSpecError("Tools are required")
     if isinstance(agent_spec.exclude_tools, Inherit):
         agent_spec.exclude_tools = []
+    if isinstance(agent_spec.tool_mode, Inherit):
+        agent_spec.tool_mode = tool_mode_native
     return ResolvedAgentSpec(
         name=agent_spec.name,
         system_prompt_path=agent_spec.system_prompt_path,
         system_prompt_args=agent_spec.system_prompt_args,
         tools=agent_spec.tools or [],
         exclude_tools=agent_spec.exclude_tools or [],
+        tool_mode=agent_spec.tool_mode,
     )
 
 
@@ -119,5 +130,7 @@ def _load_agent_spec(agent_file: Path) -> AgentSpec:
             base_agent_spec.tools = agent_spec.tools
         if not isinstance(agent_spec.exclude_tools, Inherit):
             base_agent_spec.exclude_tools = agent_spec.exclude_tools
+        if not isinstance(agent_spec.tool_mode, Inherit):
+            base_agent_spec.tool_mode = agent_spec.tool_mode
         agent_spec = base_agent_spec
     return agent_spec

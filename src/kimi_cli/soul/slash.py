@@ -118,18 +118,6 @@ async def tape_search(soul: KimiSoul, args: str):
 
 
 @registry.command
-async def yolo(soul: KimiSoul, args: str):
-    """Toggle YOLO mode (auto-approve all actions)"""
-    del args
-    if soul.runtime.approval.is_yolo():
-        soul.runtime.approval.set_yolo(False)
-        wire_send(TextPart(text="You only die once! Actions will require approval."))
-    else:
-        soul.runtime.approval.set_yolo(True)
-        wire_send(TextPart(text="You only live once! All actions will be auto-approved."))
-
-
-@registry.command
 async def plan(soul: KimiSoul, args: str):
     """Toggle plan mode. Usage: /plan [on|off|view|clear]"""
     subcmd = args.strip().lower()

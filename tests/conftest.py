@@ -23,7 +23,6 @@ from kimi_cli.metadata import WorkDirMeta
 from kimi_cli.session import Session
 from kimi_cli.session_state import SessionState
 from kimi_cli.soul.agent import BuiltinSystemPromptArgs, Runtime
-from kimi_cli.soul.approval import Approval
 from kimi_cli.soul.denwarenji import DenwaRenji
 from kimi_cli.soul.toolset import KimiToolset
 from kimi_cli.tape import session_tape_name
@@ -117,12 +116,6 @@ def session(temp_work_dir: KaosPath, temp_share_dir: Path) -> Session:
 
 
 @pytest.fixture
-def approval() -> Approval:
-    """Create a Approval instance."""
-    return Approval(yolo=True)
-
-
-@pytest.fixture
 def environment() -> Environment:
     """Create an Environment instance."""
     if platform.system() == "Windows":
@@ -149,7 +142,6 @@ def runtime(
     llm: LLM,
     builtin_args: BuiltinSystemPromptArgs,
     session: Session,
-    approval: Approval,
     environment: Environment,
 ) -> Runtime:
     """Create a Runtime instance."""
@@ -159,7 +151,6 @@ def runtime(
         builtin_args=builtin_args,
         session=session,
         denwa_renji=DenwaRenji(),
-        approval=approval,
         environment=environment,
         skills={},
         oauth=OAuthManager(config),
@@ -207,10 +198,10 @@ def set_todo_list_tool() -> SetTodoList:
 
 
 @pytest.fixture
-def shell_tool(approval: Approval, environment: Environment) -> Generator[Shell]:
+def shell_tool(environment: Environment) -> Generator[Shell]:
     """Create a Shell tool instance."""
     with tool_call_context("Shell"):
-        yield Shell(approval, environment)
+        yield Shell(environment)
 
 
 @pytest.fixture
@@ -239,20 +230,20 @@ def grep_tool() -> Grep:
 
 @pytest.fixture
 def write_file_tool(
-    runtime: Runtime, approval: Approval
+    runtime: Runtime,
 ) -> Generator[WriteFile]:
     """Create a WriteFile tool instance."""
     with tool_call_context("WriteFile"):
-        yield WriteFile(runtime, approval)
+        yield WriteFile(runtime)
 
 
 @pytest.fixture
 def str_replace_file_tool(
-    runtime: Runtime, approval: Approval
+    runtime: Runtime,
 ) -> Generator[StrReplaceFile]:
     """Create a StrReplaceFile tool instance."""
     with tool_call_context("StrReplaceFile"):
-        yield StrReplaceFile(runtime, approval)
+        yield StrReplaceFile(runtime)
 
 
 @pytest.fixture

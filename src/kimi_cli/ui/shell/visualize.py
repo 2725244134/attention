@@ -42,8 +42,6 @@ from kimi_cli.utils.rich.markdown import Markdown
 from kimi_cli.utils.rich.syntax import KimiSyntax
 from kimi_cli.wire import WireUISide
 from kimi_cli.wire.types import (
-    ApprovalRequest,
-    ApprovalResponse,
     BriefDisplayBlock,
     CompactionBegin,
     CompactionEnd,
@@ -73,7 +71,7 @@ from kimi_cli.wire.types import (
 
 MAX_SUBAGENT_TOOL_CALLS_TO_SHOW = 4
 
-# Truncation limits for approval request display
+# Truncation limits for request preview display
 MAX_PREVIEW_LINES = 4
 
 
@@ -307,179 +305,9 @@ class _ToolCallBlock:
         return "\n".join(lines)
 
 
-class _ApprovalContentBlock(NamedTuple):
-    """A pre-rendered content block for approval request with line count."""
-
-    text: str
-    lines: int
-    style: str = ""
-    lexer: str = ""
-
-
-class _ApprovalRequestPanel:
-    def __init__(self, request: ApprovalRequest):
-        self.request = request
-        self.options: list[tuple[str, ApprovalResponse.Kind]] = [
-            ("Approve once", "approve"),
-            ("Approve for this session", "approve_for_session"),
-            ("Reject, tell Kimi what to do instead", "reject"),
-        ]
-        self.selected_index = 0
-
-        # Pre-render all content blocks with line counts
-        self._content_blocks: list[_ApprovalContentBlock] = []
-        last_diff_path: str | None = None
-
-        # Handle description (only if no display blocks)
-        if request.description and not request.display:
-            text = request.description.rstrip("\n")
-            self._content_blocks.append(
-                _ApprovalContentBlock(text=text, lines=text.count("\n") + 1)
-            )
-
-        # Handle display blocks
-        for block in request.display:
-            if isinstance(block, DiffDisplayBlock):
-                # File path or ellipsis
-                if block.path != last_diff_path:
-                    self._content_blocks.append(
-                        _ApprovalContentBlock(text=block.path, lines=1, style="bold")
-                    )
-                    last_diff_path = block.path
-                else:
-                    self._content_blocks.append(
-                        _ApprovalContentBlock(text="⋮", lines=1, style="dim")
-                    )
-                # Diff content
-                diff_text = format_unified_diff(
-                    block.old_text,
-                    block.new_text,
-                    block.path,
-                    include_file_header=False,
-                ).rstrip("\n")
-                self._content_blocks.append(
-                    _ApprovalContentBlock(
-                        text=diff_text, lines=diff_text.count("\n") + 1, lexer="diff"
-                    )
-                )
-            elif isinstance(block, ShellDisplayBlock):
-                text = block.command.rstrip("\n")
-                self._content_blocks.append(
-                    _ApprovalContentBlock(
-                        text=text, lines=text.count("\n") + 1, lexer=block.language
-                    )
-                )
-                last_diff_path = None
-            elif isinstance(block, BriefDisplayBlock) and block.text:
-                text = block.text.rstrip("\n")
-                self._content_blocks.append(
-                    _ApprovalContentBlock(text=text, lines=text.count("\n") + 1, style="grey50")
-                )
-                last_diff_path = None
-
-        self._total_lines = sum(b.lines for b in self._content_blocks)
-        self.has_expandable_content = self._total_lines > MAX_PREVIEW_LINES
-
-    def render(self) -> RenderableType:
-        """Render the approval menu as a bordered panel."""
-        content_lines: list[RenderableType] = [
-            Text.from_markup(
-                "[yellow]"
-                f"{escape(self.request.sender)} is requesting approval to "
-                f"{escape(self.request.action)}:[/yellow]"
-            )
-        ]
-        content_lines.append(Text(""))
-
-        # Render content with line budget
-        remaining = MAX_PREVIEW_LINES
-        for block in self._content_blocks:
-            if remaining <= 0:
-                break
-            content_lines.append(self._render_block(block, remaining))
-            remaining -= min(block.lines, remaining)
-
-        if self.has_expandable_content:
-            content_lines.append(Text("... (truncated, ctrl-e to expand)", style="dim italic"))
-
-        lines: list[RenderableType] = []
-        if content_lines:
-            lines.append(Padding(Group(*content_lines), (0, 0, 0, 1)))
-
-        # Add menu options with number key labels
-        if lines:
-            lines.append(Text(""))
-        for i, (option_text, _) in enumerate(self.options):
-            num = i + 1
-            if i == self.selected_index:
-                lines.append(Text(f"\u2192 [{num}] {option_text}", style="cyan"))
-            else:
-                lines.append(Text(f"  [{num}] {option_text}", style="grey50"))
-
-        # Keyboard hints
-        lines.append(Text(""))
-        hint = "  \u25b2/\u25bc select  1/2/3 choose  \u21b5 confirm"
-        if self.has_expandable_content:
-            hint += "  ctrl-e expand"
-        lines.append(Text(hint, style="dim"))
-
-        return Panel(
-            Group(*lines),
-            border_style="bold yellow",
-            title="[bold yellow]\u26a0 ACTION REQUIRED[/bold yellow]",
-            title_align="left",
-            padding=(0, 1),
-        )
-
-    def _render_block(
-        self, block: _ApprovalContentBlock, max_lines: int | None = None
-    ) -> RenderableType:
-        """Render a content block, optionally truncated."""
-        text = block.text
-        if max_lines is not None and block.lines > max_lines:
-            # Truncate to max_lines
-            text = "\n".join(text.split("\n")[:max_lines])
-
-        if block.lexer:
-            return KimiSyntax(text, block.lexer)
-        return Text(text, style=block.style)
-
-    def render_full(self) -> list[RenderableType]:
-        """Render full content for pager (no truncation)."""
-        return [self._render_block(block) for block in self._content_blocks]
-
-    def move_up(self):
-        """Move selection up."""
-        self.selected_index = (self.selected_index - 1) % len(self.options)
-
-    def move_down(self):
-        """Move selection down."""
-        self.selected_index = (self.selected_index + 1) % len(self.options)
-
-    def get_selected_response(self) -> ApprovalResponse.Kind:
-        """Get the approval response based on selected option."""
-        return self.options[self.selected_index][1]
-
-
-def _show_approval_in_pager(panel: _ApprovalRequestPanel) -> None:
-    """Show the full approval request content in a pager."""
-    with console.screen(), console.pager(styles=True):
-        # Header: matches the style in _ApprovalRequestPanel.render()
-        console.print(
-            Text.from_markup(
-                "[yellow]⚠ "
-                f"{escape(panel.request.sender)} is requesting approval to "
-                f"{escape(panel.request.action)}:[/yellow]"
-            )
-        )
-        console.print()
-
-        # Render full content (no truncation)
-        for renderable in panel.render_full():
-            console.print(renderable)
-
-
 OTHER_OPTION_LABEL = "Other"
+
+
 
 
 class _QuestionRequestPanel:
@@ -845,13 +673,6 @@ class _LiveView:
         self._current_content_block: _ContentBlock | None = None
         self._tool_call_blocks: dict[str, _ToolCallBlock] = {}
         self._last_tool_call_block: _ToolCallBlock | None = None
-        self._approval_request_queue = deque[ApprovalRequest]()
-        """
-        It is possible that multiple subagents request approvals at the same time,
-        in which case we will have to queue them up and show them one by one.
-        """
-        self._current_approval_request_panel: _ApprovalRequestPanel | None = None
-        self._reject_all_following = False
         self._question_request_queue = deque[QuestionRequest]()
         self._current_question_panel: _QuestionRequestPanel | None = None
         self._status_block = _StatusBlock(initial_status)
@@ -935,16 +756,7 @@ class _LiveView:
         self._need_recompose = True
 
     def has_expandable_panel(self) -> bool:
-        return (
-            self._expandable_approval_panel() is not None
-            or self._expandable_question_panel() is not None
-        )
-
-    def _expandable_approval_panel(self) -> _ApprovalRequestPanel | None:
-        panel = self._current_approval_request_panel
-        if panel is not None and panel.has_expandable_content:
-            return panel
-        return None
+        return self._expandable_question_panel() is not None
 
     def _expandable_question_panel(self) -> _QuestionRequestPanel | None:
         panel = self._current_question_panel
@@ -953,9 +765,6 @@ class _LiveView:
         return None
 
     def _show_expandable_panel_content(self) -> bool:
-        if approval_panel := self._expandable_approval_panel():
-            _show_approval_in_pager(approval_panel)
-            return True
         if question_panel := self._expandable_question_panel():
             _show_question_body_in_pager(question_panel)
             return True
@@ -992,8 +801,6 @@ class _LiveView:
                 blocks.append(self._current_content_block.compose())
             for tool_call in self._tool_call_blocks.values():
                 blocks.append(tool_call.compose())
-        if self._current_approval_request_panel:
-            blocks.append(self._current_approval_request_panel.render())
         if self._current_question_panel:
             blocks.append(self._current_question_panel.render())
 
@@ -1052,13 +859,8 @@ class _LiveView:
                 self.append_tool_call_part(msg)
             case ToolResult():
                 self.append_tool_result(msg)
-            case ApprovalResponse():
-                # we don't need to handle this because the request is resolved on UI
-                pass
             case SubagentEvent():
                 self.handle_subagent_event(msg)
-            case ApprovalRequest():
-                self.request_approval(msg)
             case QuestionRequest():
                 self.request_question(msg)
             case ToolCallRequest():
@@ -1130,53 +932,6 @@ class _LiveView:
             self._cancel_event.set()
             return
 
-        # Handle approval panel keyboard events
-        if self._current_approval_request_panel is not None:
-            match event:
-                case KeyEvent.UP:
-                    self._current_approval_request_panel.move_up()
-                    self.refresh_soon()
-                case KeyEvent.DOWN:
-                    self._current_approval_request_panel.move_down()
-                    self.refresh_soon()
-                case KeyEvent.ENTER:
-                    self._submit_approval()
-                case KeyEvent.NUM_1 | KeyEvent.NUM_2 | KeyEvent.NUM_3:
-                    # Number keys directly select and submit approval option
-                    num_map = {
-                        KeyEvent.NUM_1: 0,
-                        KeyEvent.NUM_2: 1,
-                        KeyEvent.NUM_3: 2,
-                    }
-                    idx = num_map[event]
-                    if idx < len(self._current_approval_request_panel.options):
-                        self._current_approval_request_panel.selected_index = idx
-                        self._submit_approval()
-                case _:
-                    pass
-            return
-
-    def _submit_approval(self) -> None:
-        """Submit the currently selected approval response."""
-        assert self._current_approval_request_panel is not None
-        resp = self._current_approval_request_panel.get_selected_response()
-        self._current_approval_request_panel.request.resolve(resp)
-        if resp == "approve_for_session":
-            to_remove_from_queue: list[ApprovalRequest] = []
-            for request in self._approval_request_queue:
-                # approve all queued requests with the same action
-                if request.action == self._current_approval_request_panel.request.action:
-                    request.resolve("approve_for_session")
-                    to_remove_from_queue.append(request)
-            for request in to_remove_from_queue:
-                self._approval_request_queue.remove(request)
-        elif resp == "reject":
-            # one rejection should stop the step immediately
-            while self._approval_request_queue:
-                self._approval_request_queue.popleft().resolve("reject")
-            self._reject_all_following = True
-        self.show_next_approval_request()
-
     def cleanup(self, is_interrupt: bool) -> None:
         """Cleanup the live view on step end or interruption."""
         self.flush_content()
@@ -1191,12 +946,6 @@ class _LiveView:
                 )
         self._last_tool_call_block = None
         self.flush_finished_tool_calls()
-
-        while self._approval_request_queue:
-            # should not happen, but just in case
-            self._approval_request_queue.popleft().resolve("reject")
-        self._current_approval_request_panel = None
-        self._reject_all_following = False
 
         while self._question_request_queue:
             self._question_request_queue.popleft().resolve({})
@@ -1260,43 +1009,6 @@ class _LiveView:
             block.finish(result.return_value)
             self.flush_finished_tool_calls()
             self.refresh_soon()
-
-    def request_approval(self, request: ApprovalRequest) -> None:
-        # If we're rejecting all following requests, reject immediately
-        if self._reject_all_following:
-            request.resolve("reject")
-            return
-
-        self._approval_request_queue.append(request)
-
-        if self._current_approval_request_panel is None:
-            console.bell()
-            self.show_next_approval_request()
-
-    def show_next_approval_request(self) -> None:
-        """
-        Show the next approval request from the queue.
-        If there are no pending requests, clear the current approval panel.
-        """
-        if not self._approval_request_queue:
-            if self._current_approval_request_panel is not None:
-                self._current_approval_request_panel = None
-                self.refresh_soon()
-            return
-
-        while self._approval_request_queue:
-            request = self._approval_request_queue.popleft()
-            if request.resolved:
-                # skip resolved requests
-                continue
-            self._current_approval_request_panel = _ApprovalRequestPanel(request)
-            self.refresh_soon()
-            break
-        else:
-            # All queued requests were already resolved
-            if self._current_approval_request_panel is not None:
-                self._current_approval_request_panel = None
-                self.refresh_soon()
 
     def request_question(self, request: QuestionRequest) -> None:
         self._question_request_queue.append(request)
@@ -1474,8 +1186,6 @@ class _PromptLiveView(_LiveView):
                 "4",
                 "5",
             }
-        if self._current_approval_request_panel is not None:
-            return key in {"up", "down", "enter", "1", "2", "3"}
         return False
 
     def handle_running_prompt_key(self, key: str, event: KeyPressEvent) -> None:
@@ -1507,10 +1217,7 @@ class _PromptLiveView(_LiveView):
 
         if mapped is None:
             return
-        if (
-            self._current_question_panel is not None
-            or self._current_approval_request_panel is not None
-        ):
+        if self._current_question_panel is not None:
             self._clear_buffer(event.current_buffer)
         self.dispatch_keyboard_event(mapped)
         self._flush_prompt_refresh()

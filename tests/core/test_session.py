@@ -157,17 +157,14 @@ async def test_default_sessions_are_source_specific(
     shell = await Session.default(work_dir, "shell")
     print_session = await Session.default(work_dir, "print")
     wire = await Session.default(work_dir, "wire")
-    acp = await Session.default(work_dir, "acp")
 
     assert shell.id == "shell-default"
     assert print_session.id == "print-default"
     assert wire.id == "wire-default"
-    assert acp.id == "acp-default"
-    assert {shell.id, print_session.id, wire.id, acp.id} == {
+    assert {shell.id, print_session.id, wire.id} == {
         "shell-default",
         "print-default",
         "wire-default",
-        "acp-default",
     }
 
 

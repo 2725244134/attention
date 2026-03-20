@@ -13,7 +13,6 @@ from pydantic import SecretStr
 
 from kimi_cli.agentspec import DEFAULT_AGENT_FILE
 from kimi_cli.auth.oauth import OAuthManager
-from kimi_cli.cli import InputFormat, OutputFormat
 from kimi_cli.config import Config, LLMModel, LLMProvider, load_config
 from kimi_cli.llm import augment_provider_with_env_vars, create_llm, model_display_name
 from kimi_cli.session import Session
@@ -61,8 +60,6 @@ class KimiCLI:
         config: Config | Path | None = None,
         model_name: str | None = None,
         thinking: bool | None = None,
-        # Run mode
-        yolo: bool = False,
         # Extensions
         agent_file: Path | None = None,
         mcp_configs: list[MCPConfig] | list[dict[str, Any]] | None = None,
@@ -82,7 +79,6 @@ class KimiCLI:
                 Defaults to None.
             model_name (str | None, optional): Name of the model to use. Defaults to None.
             thinking (bool | None, optional): Whether to enable thinking mode. Defaults to None.
-            yolo (bool, optional): Approve all actions without confirmation. Defaults to False.
             agent_file (Path | None, optional): Path to the agent file. Defaults to None.
             mcp_configs (list[MCPConfig | dict[str, Any]] | None, optional): MCP configs to load
                 MCP tools from. Defaults to None.
@@ -142,9 +138,6 @@ class KimiCLI:
         # determine thinking mode
         thinking = config.default_thinking if thinking is None else thinking
 
-        # determine yolo mode
-        yolo = yolo if yolo else config.default_yolo
-
         llm = create_llm(
             provider,
             model,
@@ -157,7 +150,7 @@ class KimiCLI:
             logger.info("Using LLM model: {model}", model=model)
             logger.info("Thinking mode: {thinking}", thinking=thinking)
 
-        runtime = await Runtime.create(config, oauth, llm, session, yolo, skills_dir)
+        runtime = await Runtime.create(config, oauth, llm, session, skills_dir)
 
         if agent_file is None:
             agent_file = DEFAULT_AGENT_FILE
@@ -328,35 +321,6 @@ class KimiCLI:
         async with self._env():
             shell = Shell(self._soul, welcome_info=welcome_info)
             return await shell.run(command)
-
-    async def run_print(
-        self,
-        input_format: InputFormat,
-        output_format: OutputFormat,
-        command: str | None = None,
-        *,
-        final_only: bool = False,
-    ) -> bool:
-        """Run the Kimi Code CLI instance with print UI."""
-        from kimi_cli.ui.print import Print
-
-        async with self._env():
-            print_ = Print(
-                self._soul,
-                input_format,
-                output_format,
-                self._runtime.session.context_file,
-                final_only=final_only,
-            )
-            return await print_.run(command)
-
-    async def run_acp(self) -> None:
-        """Run the Kimi Code CLI instance as ACP server."""
-        from kimi_cli.ui.acp import ACP
-
-        async with self._env():
-            acp = ACP(self._soul)
-            await acp.run()
 
     async def run_wire_stdio(self) -> None:
         """Run the Kimi Code CLI instance as Wire server over stdio."""

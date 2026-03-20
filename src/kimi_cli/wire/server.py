@@ -20,8 +20,6 @@ from kimi_cli.utils.logging import logger
 from kimi_cli.utils.signals import install_sigint_handler
 from kimi_cli.wire import Wire
 from kimi_cli.wire.types import (
-    ApprovalRequest,
-    ApprovalResponse,
     QuestionNotSupported,
     QuestionRequest,
     QuestionResponse,
@@ -55,7 +53,7 @@ from .jsonrpc import (
 )
 
 # Maximum buffer size for the asyncio StreamReader used for stdio.
-# Passed as the `limit` argument to `acp.stdio_streams`, this caps how much
+# Passed as the `limit` argument to the stdio stream helper, this caps how much
 # data can be buffered when reading from stdin (e.g., large tool or model
 # outputs sent over JSON-RPC). A 100MB limit is large enough for typical
 # interactive use while still protecting the process from unbounded memory
@@ -251,8 +249,6 @@ class WireServer:
             if request.resolved:
                 continue
             match request:
-                case ApprovalRequest():
-                    request.resolve("reject")
                 case ToolCallRequest():
                     request.resolve(
                         ToolError(
@@ -509,8 +505,6 @@ class WireServer:
             for msg_id in stale_ids:
                 request = self._pending_requests.pop(msg_id)
                 match request:
-                    case ApprovalRequest():
-                        request.resolve("reject")
                     case ToolCallRequest():
                         request.resolve(
                             ToolError(
@@ -672,30 +666,6 @@ class WireServer:
             return
 
         match request:
-            case ApprovalRequest():
-                if isinstance(msg, JSONRPCErrorResponse):
-                    request.resolve("reject")
-                    return
-
-                try:
-                    result = ApprovalResponse.model_validate(msg.result)
-                except pydantic.ValidationError as e:
-                    logger.error(
-                        "Invalid response result for request id={id}: {error}",
-                        id=msg.id,
-                        error=e,
-                    )
-                    request.resolve("reject")
-                    return
-
-                if result.request_id != request.id:
-                    logger.warning(
-                        "Approval response id mismatch: request={request_id}, "
-                        "response={response_id}",
-                        request_id=request.id,
-                        response_id=result.request_id,
-                    )
-                request.resolve(result.response)
             case ToolCallRequest():
                 if isinstance(msg, JSONRPCErrorResponse):
                     error = msg.error.message
@@ -759,8 +729,6 @@ class WireServer:
         while True:
             msg = await wire_ui.receive()
             match msg:
-                case ApprovalRequest():
-                    await self._request_approval(msg)
                 case ToolCallRequest():
                     await self._request_external_tool(msg)
                 case QuestionRequest():
@@ -768,21 +736,11 @@ class WireServer:
                 case _:
                     await self._send_msg(JSONRPCEventMessage(method="event", params=msg))
 
-    async def _request_approval(self, request: ApprovalRequest) -> None:
-        msg_id = request.id  # just use the approval request id as message id
-        self._pending_requests[msg_id] = request
-        await self._send_msg(JSONRPCRequestMessage(id=msg_id, params=request))
-        # Do NOT await request.wait() here.  The approval future is awaited by
-        # the tool that created the request (inside the soul task).  Blocking the
-        # UI loop would prevent ALL subsequent Wire messages — from every
-        # concurrent subagent — from reaching stdout, causing a cascade deadlock
-        # when the approval response is lost (e.g. no WebSocket connected).
-
     async def _request_external_tool(self, request: ToolCallRequest) -> None:
         msg_id = request.id
         self._pending_requests[msg_id] = request
         await self._send_msg(JSONRPCRequestMessage(id=msg_id, params=request))
-        # Same rationale as _request_approval: do not block the UI loop.
+        # Do not block the UI loop.
 
     async def _request_question(self, request: QuestionRequest) -> None:
         if not self._client_supports_question:
@@ -793,4 +751,4 @@ class WireServer:
         msg_id = request.id
         self._pending_requests[msg_id] = request
         await self._send_msg(JSONRPCRequestMessage(id=msg_id, params=request))
-        # Same rationale as _request_approval: do not block the UI loop.
+        # Do not block the UI loop.

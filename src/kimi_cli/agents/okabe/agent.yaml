@@ -1,6 +1,7 @@
 version: 1
 agent:
   extend: default
+  tool_mode: run_only
   tools:
     - "kimi_cli.tools.multiagent:Task"
     - "kimi_cli.tools.todo:SetTodoList"

@@ -19,8 +19,22 @@ def test_load_default_agent_spec():
 
     assert spec.name == snapshot("")
     assert spec.system_prompt_path == DEFAULT_AGENT_FILE.parent / "system.md"
-    assert spec.system_prompt_args == snapshot({"ROLE_ADDITIONAL": ""})
+    assert spec.system_prompt_args == snapshot(
+        {
+            "ROLE_ADDITIONAL": (
+                "## Tool Runtime\n\n"
+                "You have exactly one tool: `run(command, stdin?)`.\n\n"
+                "- `run` is your ONLY tool.\n"
+                "- Think in commands, not in tool names.\n"
+                "- Prefer first-class commands like `read`, `grep`, `glob`, `shell`, `search`, `fetch`, `write`, and `edit`.\n"
+                "- Use `help` or `<command> --help` when unsure.\n"
+                "- Use chaining only when it makes the task clearer.\n"
+                "- Do not rely on hidden runtime internals or mention unavailable tools to the user.\n"
+            )
+        }
+    )
     assert spec.exclude_tools == snapshot([])
+    assert spec.tool_mode == snapshot("run_only")
     assert spec.tools == snapshot(
         [
             "kimi_cli.tools.multiagent:Task",
@@ -108,8 +122,21 @@ agent:
         assert spec.name == snapshot("")
         assert spec.system_prompt_path == DEFAULT_AGENT_FILE.parent / "system.md"
         assert spec.system_prompt_args == snapshot(
-            {"ROLE_ADDITIONAL": "", "CUSTOM_ARG": "custom_value"}
+            {
+                "ROLE_ADDITIONAL": (
+                    "## Tool Runtime\n\n"
+                    "You have exactly one tool: `run(command, stdin?)`.\n\n"
+                    "- `run` is your ONLY tool.\n"
+                    "- Think in commands, not in tool names.\n"
+                    "- Prefer first-class commands like `read`, `grep`, `glob`, `shell`, `search`, `fetch`, `write`, and `edit`.\n"
+                    "- Use `help` or `<command> --help` when unsure.\n"
+                    "- Use chaining only when it makes the task clearer.\n"
+                    "- Do not rely on hidden runtime internals or mention unavailable tools to the user.\n"
+                ),
+                "CUSTOM_ARG": "custom_value",
+            }
         )
+        assert spec.tool_mode == snapshot("run_only")
         assert spec.tools == snapshot(
             [
                 "kimi_cli.tools.multiagent:Task",

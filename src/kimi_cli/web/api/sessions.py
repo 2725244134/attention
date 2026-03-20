@@ -234,8 +234,7 @@ def _read_wire_lines(wire_file: Path) -> list[str]:
                 if _is_req:
                     # JSON-RPC requests require a top-level ``id`` so the
                     # client can correlate its response.  Use the request's
-                    # own ``id`` field (e.g. ApprovalRequest.id,
-                    # QuestionRequest.id).  Note: ``message_raw`` wraps data
+                    # own ``id`` field (e.g. QuestionRequest.id).  Note: ``message_raw`` wraps data
                     # as ``{"type": ..., "payload": {...}}`` so the id lives
                     # on the deserialized object, not at the raw dict top level.
                     event_msg["id"] = message.id

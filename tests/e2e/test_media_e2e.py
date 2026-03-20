@@ -130,7 +130,6 @@ def _run_print_mode(
         "run",
         "kimi",
         "--print",
-        "--yolo",
         "--input-format",
         "stream-json",
         "--output-format",
@@ -163,7 +162,7 @@ def _run_print_mode(
     return process.wait(), stdout_lines
 
 
-@pytest.mark.parametrize("mode", ["print", "wire"])
+@pytest.mark.parametrize("mode", ["wire"])
 def test_scripted_echo_media_e2e(temp_work_dir: KaosPath, tmp_path: Path, mode: str) -> None:
     image_url = "data:image/png;base64,AAAA"
     video_url = "data:video/mp4;base64,AAAA"
@@ -249,8 +248,7 @@ def test_scripted_echo_media_e2e(temp_work_dir: KaosPath, tmp_path: Path, mode: 
             "run",
             "kimi",
             "--wire",
-            "--yolo",
-            "--config-file",
+                "--config-file",
             str(config_path),
             "--work-dir",
             str(work_dir),

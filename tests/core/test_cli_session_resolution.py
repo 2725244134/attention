@@ -33,7 +33,7 @@ def work_dir(tmp_path: Path) -> KaosPath:
     return KaosPath.unsafe_from_local_path(path)
 
 
-@pytest.mark.parametrize("ui", ["shell", "print", "wire", "acp"])
+@pytest.mark.parametrize("ui", ["shell", "print", "wire"])
 async def test_default_resolution_reuses_stable_session_id(
     isolated_share_dir: Path,
     work_dir: KaosPath,

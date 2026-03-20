@@ -20,24 +20,8 @@ async def test_default_agent(runtime: Runtime):
     assert "Test agents content" in rendered_prompt
 
     tool_names = [tool.name for tool in agent.toolset.tools]
-    assert tool_names == [
-        "Task",
-        "SetTodoList",
-        "Shell",
-        "ReadFile",
-        "ReadMediaFile",
-        "Glob",
-        "Grep",
-        "WriteFile",
-        "StrReplaceFile",
-        "SearchWeb",
-        "FetchURL",
-        "tape_info",
-        "tape_search",
-        "tape_handoff",
-        "tape_reset",
-    ]
+    assert tool_names == ["run"]
 
-    task_tool = next(tool for tool in agent.toolset.tools if tool.name == "Task")
-    assert "reruns the current agent" in task_tool.description
-    assert "subagent_name" not in str(task_tool.parameters)
+    run_tool = agent.toolset.tools[0]
+    assert run_tool.name == "run"
+    assert "Your ONLY tool. Execute commands via run(command=\"...\")." in run_tool.description

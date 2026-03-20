@@ -48,7 +48,7 @@ LLM friendly version: https://moonshotai.github.io/kimi-cli/llms.txt""",
     help="Kimi, your next CLI agent.",
 )
 
-UIMode = Literal["shell", "print", "acp", "wire"]
+UIMode = Literal["shell", "wire"]
 InputFormat = Literal["text", "stream-json"]
 OutputFormat = Literal["text", "stream-json"]
 
@@ -58,12 +58,8 @@ def default_session_source(ui: UIMode) -> SessionSource:
     match ui:
         case "shell":
             return "shell"
-        case "print":
-            return "print"
         case "wire":
             return "wire"
-        case "acp":
-            return "acp"
 
 
 async def resolve_session(
@@ -194,16 +190,6 @@ def kimi(
         ),
     ] = None,
     # Run mode
-    yolo: Annotated[
-        bool,
-        typer.Option(
-            "--yolo",
-            "--yes",
-            "-y",
-            "--auto-approve",
-            help="Automatically approve all actions. Default: no.",
-        ),
-    ] = False,
     prompt: Annotated[
         str | None,
         typer.Option(
@@ -218,23 +204,16 @@ def kimi(
         bool,
         typer.Option(
             "--print",
-            help=(
-                "Run in print mode (non-interactive). Note: print mode implicitly adds `--yolo`."
-            ),
-        ),
-    ] = False,
-    acp_mode: Annotated[
-        bool,
-        typer.Option(
-            "--acp",
-            help="(Deprecated, use `kimi acp` instead) Run as ACP server.",
+            help="Run in print mode (non-interactive).",
+            hidden=True,
         ),
     ] = False,
     wire_mode: Annotated[
         bool,
         typer.Option(
             "--wire",
-            help="Run as Wire server (experimental).",
+            help="Run as Wire server.",
+            hidden=True,
         ),
     ] = False,
     input_format: Annotated[
@@ -391,26 +370,9 @@ def kimi(
             raise typer.BadParameter("Session ID cannot be empty", param_hint="--session")
 
     if quiet:
-        if acp_mode or wire_mode:
-            raise typer.BadParameter(
-                "Quiet mode cannot be combined with ACP or Wire UI",
-                param_hint="--quiet",
-            )
-        if output_format not in (None, "text"):
-            raise typer.BadParameter(
-                "Quiet mode implies `--output-format text`",
-                param_hint="--quiet",
-            )
-        print_mode = True
-        output_format = "text"
-        final_message_only = True
+        pass  # quiet mode no longer has special behavior without shell/print UI
 
     conflict_option_sets = [
-        {
-            "--print": print_mode,
-            "--acp": acp_mode,
-            "--wire": wire_mode,
-        },
         {
             "--agent": agent is not None,
             "--agent-file": agent_file is not None,
@@ -439,34 +401,12 @@ def kimi(
             case "okabe":
                 agent_file = OKABE_AGENT_FILE
 
-    ui: UIMode = "shell"
-    if print_mode:
-        ui = "print"
-    elif acp_mode:
-        ui = "acp"
-    elif wire_mode:
-        ui = "wire"
+    ui: UIMode = "wire" if wire_mode else "shell"
 
     if prompt is not None:
         prompt = prompt.strip()
         if not prompt:
             raise typer.BadParameter("Prompt cannot be empty", param_hint="--prompt")
-
-    if input_format is not None and ui != "print":
-        raise typer.BadParameter(
-            "Input format is only supported for print UI",
-            param_hint="--input-format",
-        )
-    if output_format is not None and ui != "print":
-        raise typer.BadParameter(
-            "Output format is only supported for print UI",
-            param_hint="--output-format",
-        )
-    if final_message_only and ui != "print":
-        raise typer.BadParameter(
-            "Final-message-only output is only supported for print UI",
-            param_hint="--final-message-only",
-        )
 
     config: Config | Path | None = None
     if config_string is not None:
@@ -550,7 +490,6 @@ def kimi(
             config=config,
             model_name=model_name,
             thinking=thinking,
-            yolo=yolo or (ui == "print"),  # print mode implies yolo
             agent_file=agent_file,
             mcp_configs=mcp_configs,
             skills_dir=skills_dir,
@@ -565,18 +504,6 @@ def kimi(
             match ui:
                 case "shell":
                     succeeded = await instance.run_shell(prompt)
-                case "print":
-                    succeeded = await instance.run_print(
-                        input_format or "text",
-                        output_format or "text",
-                        prompt,
-                        final_only=final_message_only,
-                    )
-                case "acp":
-                    if prompt is not None:
-                        logger.warning("ACP server ignores prompt argument")
-                    await instance.run_acp()
-                    succeeded = True
                 case "wire":
                     if prompt is not None:
                         logger.warning("Wire server ignores prompt argument")
@@ -784,24 +711,6 @@ def logout(
     ok = asyncio.run(_run())
     if not ok:
         raise typer.Exit(code=1)
-
-
-@cli.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
-def term(
-    ctx: typer.Context,
-) -> None:
-    """Run Toad TUI backed by Kimi Code CLI ACP server."""
-    from .toad import run_term
-
-    run_term(ctx)
-
-
-@cli.command()
-def acp():
-    """Run Kimi Code CLI ACP server."""
-    from kimi_cli.acp import acp_main
-
-    acp_main()
 
 
 @cli.command(name="__web-worker", hidden=True)

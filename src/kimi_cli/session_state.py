@@ -11,14 +11,8 @@ from kimi_cli.utils.logging import logger
 STATE_FILE_NAME = "state.json"
 
 
-class ApprovalStateData(BaseModel):
-    yolo: bool = False
-    auto_approve_actions: set[str] = Field(default_factory=set)
-
-
 class SessionState(BaseModel):
     version: int = 1
-    approval: ApprovalStateData = Field(default_factory=ApprovalStateData)
     additional_dirs: list[str] = Field(default_factory=list)
     plan_mode: bool = False
 

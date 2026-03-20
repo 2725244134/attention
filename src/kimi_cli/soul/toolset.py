@@ -9,6 +9,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Literal, overload
+from uuid import uuid4
 
 from kosong.tooling import (
     CallableTool,
@@ -31,7 +32,6 @@ from loguru import logger
 from kimi_cli.exception import InvalidToolError, MCPRuntimeError
 from kimi_cli.soul.denwarenji import denwa_renji
 from kimi_cli.tools import SkipThisTool
-from kimi_cli.tools.utils import ToolRejectedError
 from kimi_cli.wire.types import (
     ContentPart,
     ToolCall,
@@ -75,9 +75,44 @@ class KimiToolset:
         self._hidden_tools: set[str] = set()
         self._mcp_servers: dict[str, MCPServerInfo] = {}
         self._mcp_loading_task: asyncio.Task[None] | None = None
+        self._run_only_mode = False
 
     def add(self, tool: ToolType) -> None:
         self._tool_dict[tool.name] = tool
+        if self._run_only_mode and tool.name != "run":
+            self._hidden_tools.add(tool.name)
+
+    def enable_run_only_mode(self) -> None:
+        self._run_only_mode = True
+        for name in self._tool_dict:
+            if name != "run":
+                self._hidden_tools.add(name)
+
+    def invoke(self, tool_name: str, arguments: JsonType) -> asyncio.Task[ToolResult] | ToolResult:
+        tool_call = ToolCall(
+            id=f"run-{uuid4().hex}",
+            function=ToolCall.FunctionBody(name=tool_name, arguments=json.dumps(arguments)),
+        )
+        return self.handle(tool_call)
+
+    def invoke_return_value(
+        self, tool_name: str, arguments: JsonType
+    ) -> asyncio.Task[ToolReturnValue] | ToolReturnValue:
+        tool_call = ToolCall(
+            id=f"run-{uuid4().hex}",
+            function=ToolCall.FunctionBody(name=tool_name, arguments=json.dumps(arguments)),
+        )
+        result = self.handle(tool_call)
+        if isinstance(result, ToolResult):
+            return result.return_value
+
+        async def _unwrap() -> ToolReturnValue:
+            return (await result).return_value
+
+        return asyncio.create_task(_unwrap())
+
+    def registered_tools(self) -> list[ToolType]:
+        return list(self._tool_dict.values())
 
     def hide(self, tool_name: str) -> bool:
         """Hide a tool from the LLM tool list. Returns True if the tool exists."""
@@ -248,8 +283,6 @@ class KimiToolset:
         import fastmcp
         from fastmcp.mcp_config import MCPConfig, RemoteMCPServer
 
-        from kimi_cli.ui.shell.prompt import toast
-
         async def _check_oauth_tokens(server_url: str) -> bool:
             """Check if OAuth tokens exist for the server."""
             try:
@@ -262,14 +295,7 @@ class KimiToolset:
                 return False
 
         def _toast_mcp(message: str) -> None:
-            if in_background:
-                toast(
-                    message,
-                    duration=10.0,
-                    topic="mcp",
-                    immediate=True,
-                    position="right",
-                )
+            logger.info("MCP: {message}", message=message)
 
         oauth_servers: dict[str, str] = {}
 
@@ -410,13 +436,8 @@ class MCPTool[T: ClientTransport](CallableTool):
         self._client = client
         self._runtime = runtime
         self._timeout = timedelta(milliseconds=runtime.config.mcp.client.tool_call_timeout_ms)
-        self._action_name = f"mcp:{mcp_tool.name}"
 
     async def __call__(self, *args: Any, **kwargs: Any) -> ToolReturnValue:
-        description = f"Call MCP tool `{self._mcp_tool.name}`."
-        if not await self._runtime.approval.request(self.name, self._action_name, description):
-            return ToolRejectedError()
-
         try:
             async with self._client as client:
                 result = await client.call_tool(
