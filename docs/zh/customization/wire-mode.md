@@ -973,9 +973,6 @@ kimi-agent --session <session-id>
 
 # 使用指定模型
 kimi-agent --model k2
-
-# YOLO 模式（跳过审批）
-kimi-agent --yolo
 ```
 
 子命令：

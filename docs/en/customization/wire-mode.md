@@ -973,9 +973,6 @@ kimi-agent --session <session-id>
 
 # Use specific model
 kimi-agent --model k2
-
-# YOLO mode (skip approvals)
-kimi-agent --yolo
 ```
 
 Subcommands:

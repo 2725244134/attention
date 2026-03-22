@@ -129,5 +129,5 @@ Content returned by MCP tools may contain malicious instructions attempting to t
 - Keep manual approval for high-risk operations
 
 ::: warning Note
-In YOLO mode, MCP tool operations will also be automatically approved. It's recommended to only use YOLO mode when you fully trust the MCP servers.
+Only use MCP servers from sources you trust, especially if they can read files, execute commands, or access external services.
 :::
